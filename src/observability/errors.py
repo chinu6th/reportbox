@@ -62,6 +62,7 @@ SQL_FUNCTION = register("RB-SQL-005", "Forbidden database function", "Remove the
 SQL_TABLE = register("RB-SQL-006", "Table is unknown or not allowed", "Use only tables of the allowlisted schemas.")
 SQL_COLUMN = register("RB-SQL-007", "Column is unknown or ambiguous", "Use existing columns and qualify ambiguous ones.")
 SQL_POLICY = register("RB-SQL-008", "Column is blocked by the data policy", "Remove the column or request a policy change.")
+SQL_BALANCE = register("RB-SQL-009", "Balance aggregated across dates or row by row", "Total the balance per snapshot date first.")
 
 # --- Approval ----------------------------------------------------------------
 APPROVAL_MISSING = register("RB-APPROVAL-001", "Execution requested without SQL approval", "Approve the SQL before executing it.")

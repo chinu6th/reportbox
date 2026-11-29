@@ -3,6 +3,8 @@
 - ``denied_columns``: never allowed in a query (validation fails with RB-SQL-008)
 - ``pii_columns``: allowed, but recorded on the validation result so reports can mask them
 - ``denied_functions``: extra functions blocked on top of the built-in per-dialect list
+- ``balance_columns`` / ``snapshot_columns``: metric semantics enforced by the validator
+  (a balance may only be summed within one snapshot date and must not be averaged row by row)
 Columns are written ``table.column`` or ``schema.table.column``.
 """
 from __future__ import annotations
@@ -24,6 +26,10 @@ class Policy(BaseModel):
     denied_columns: list[str] = Field(default_factory=list)
     pii_columns: list[str] = Field(default_factory=list)
     denied_functions: list[str] = Field(default_factory=list)
+    # Metric semantics: balances (point-in-time values) must not be summed across snapshot dates,
+    # and must be totalled per snapshot before averaging. Snapshot columns identify one date.
+    balance_columns: list[str] = Field(default_factory=list)
+    snapshot_columns: list[str] = Field(default_factory=list)
 
     @staticmethod
     def _matches(rules: list[str], qualified: str) -> bool:
@@ -36,6 +42,12 @@ class Policy(BaseModel):
 
     def is_pii(self, qualified_column: str) -> bool:
         return self._matches(self.pii_columns, qualified_column)
+
+    def is_balance(self, qualified_column: str) -> bool:
+        return self._matches(self.balance_columns, qualified_column)
+
+    def is_snapshot(self, qualified_column: str) -> bool:
+        return self._matches(self.snapshot_columns, qualified_column)
 
 
 def load_policy(config: Any = None) -> Policy:

@@ -51,6 +51,7 @@ Returned by the deterministic validator (`src/safety/sql_validator.py`). The val
 | RB-SQL-006 | A table is unknown, ambiguous, or outside the allowlisted schemas (e.g. `pgagent`, `pg_catalog`) | Use only tables of the allowlisted schemas |
 | RB-SQL-007 | A column is unknown or ambiguous | Use existing columns; qualify ambiguous ones with a table alias |
 | RB-SQL-008 | A column is blocked by the application's data policy (`policy.yaml`) | Remove it or ask the data owner for a policy change |
+| RB-SQL-009 | A balance column (`balance_columns` in `policy.yaml`) is summed across several snapshot dates, or averaged directly over rows | Total the balance per snapshot date (group by or filter on a `snapshot_columns` column), then aggregate those totals |
 
 ## Approval
 

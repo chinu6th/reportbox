@@ -61,6 +61,7 @@ tot:
 
 workflow:
   max_clarification_rounds: 3
+  max_sql_rejections: 3     # SQL rejected by the reviewer this many times -> escalate
   max_fix_loops: 2
 
 verifier:

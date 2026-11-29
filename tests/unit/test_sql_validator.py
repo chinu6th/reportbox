@@ -104,3 +104,41 @@ def test_policy_denied_column_blocks_explicit_and_star():
 def test_policy_extra_denied_function():
     policy = Policy(version="f-1", denied_functions=["upper"])
     assert "RB-SQL-005" in check("SELECT upper(segment) FROM dim_customer", policy).result.reason_codes
+
+
+BALANCE_POLICY = Policy(version="bal-1", balance_columns=["fact_portfolio.aum_value"],
+                        snapshot_columns=["dim_date.full_date", "dim_date.date_id", "fact_portfolio.date_id"])
+
+
+@pytest.mark.parametrize("sql", [
+    # what the LLM produced in a live run: averages line items, not region totals
+    "SELECT r.region, AVG(f.aum_value) AS a FROM public.fact_portfolio f JOIN public.dim_relationship_manager r "
+    "ON r.rm_id = f.rm_id JOIN public.dim_date d ON d.date_id = f.date_id WHERE d.year = 2024 GROUP BY r.region",
+    # also produced live: sums a year of month-end balances, then averages one number per region
+    "WITH m AS (SELECT r.region, SUM(f.aum_value) AS aum FROM public.fact_portfolio f JOIN public.dim_relationship_manager r "
+    "ON r.rm_id = f.rm_id JOIN public.dim_date d ON d.date_id = f.date_id WHERE d.year = 2024 GROUP BY r.region) "
+    "SELECT region, AVG(aum) FROM m GROUP BY region",
+    # plain sum over all dates
+    "SELECT c.segment, SUM(f.aum_value) FROM public.fact_portfolio f JOIN public.dim_customer c "
+    "ON c.customer_id = f.customer_id GROUP BY c.segment",
+])
+def test_balance_misuse_is_rejected(sql):
+    v = check(sql, BALANCE_POLICY)
+    assert "RB-SQL-009" in v.result.reason_codes, v.messages
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT c.segment, SUM(f.aum_value) FROM public.fact_portfolio f JOIN public.dim_customer c ON c.customer_id = f.customer_id "
+    "JOIN public.dim_date d ON d.date_id = f.date_id WHERE d.full_date = DATE '2024-12-31' GROUP BY c.segment",
+    "WITH latest AS (SELECT MAX(d.full_date) AS as_of FROM public.dim_date d) SELECT SUM(f.aum_value) "
+    "FROM public.fact_portfolio f JOIN public.dim_date d ON d.date_id = f.date_id JOIN latest l ON d.full_date = l.as_of",
+    "WITH m AS (SELECT r.region, d.full_date, SUM(f.aum_value) AS aum FROM public.fact_portfolio f "
+    "JOIN public.dim_relationship_manager r ON r.rm_id = f.rm_id JOIN public.dim_date d ON d.date_id = f.date_id "
+    "GROUP BY r.region, d.full_date) SELECT region, AVG(aum) FROM m GROUP BY region",
+    "SELECT d.full_date, SUM(f.aum_value) FROM public.fact_portfolio f JOIN public.dim_date d ON d.date_id = f.date_id "
+    "GROUP BY d.full_date",
+    "SELECT SUM(f.revenue) FROM public.fact_portfolio f",  # flows may be summed freely
+])
+def test_correct_balance_patterns_pass(sql):
+    v = check(sql, BALANCE_POLICY)
+    assert v.passed, v.messages

@@ -32,6 +32,7 @@ from ..observability.errors import (
     SQL_MULTIPLE,
     SQL_NOT_SELECT,
     SQL_PARSE,
+    SQL_BALANCE,
     SQL_POLICY,
     SQL_TABLE,
 )
@@ -77,6 +78,48 @@ class ValidatedSQL:
 
 def _function_name(node: exp.Func) -> str:
     return (node.name if isinstance(node, exp.Anonymous) else node.sql_name()).lower()
+
+
+def _balance_findings(qualified: exp.Expression, policy: Policy) -> list[str]:
+    """SUM of a balance must be pinned to one snapshot date; AVG must not run over raw balance rows.
+
+    A scope is pinned when it groups by a snapshot column, or compares a snapshot column with
+    something that is not another base-table column (a literal, a subquery, a CTE value). A plain
+    foreign-key join (fact.date_id = dim_date.date_id) does not pin anything.
+    """
+    findings: list[str] = []
+    for scope in traverse_scope(qualified):
+        select = scope.expression
+
+        def ref(column: exp.Column) -> str | None:
+            source = scope.sources.get(column.table)
+            return f"{source.db}.{source.name}.{column.name}".lower() if isinstance(source, exp.Table) else None
+
+        pinned = False
+        group = select.args.get("group")
+        if group is not None:
+            pinned = any(policy.is_snapshot(r) for c in group.find_all(exp.Column) if (r := ref(c)))
+        conditions = [select.args.get("where")] + [j.args.get("on") for j in select.args.get("joins") or []]
+        for condition in filter(None, conditions):
+            for eq in condition.find_all(exp.EQ):
+                sides = [eq.left, eq.right]
+                snapshot_side = [s for s in sides if isinstance(s, exp.Column) and (r := ref(s)) and policy.is_snapshot(r)]
+                base_columns = [s for s in sides if isinstance(s, exp.Column) and ref(s)]
+                if snapshot_side and len(base_columns) < 2:  # compared with a literal, subquery or CTE value
+                    pinned = True
+
+        for aggregate in select.find_all(exp.Sum, exp.Avg):
+            if aggregate.find_ancestor(exp.Select) is not select:
+                continue  # belongs to a nested scope, checked there
+            balances = sorted({r for c in aggregate.find_all(exp.Column) if (r := ref(c)) and policy.is_balance(r)})
+            for column in balances:
+                if isinstance(aggregate, exp.Avg):
+                    findings.append(f"AVG over individual rows of balance {column}; total it per snapshot date "
+                                    "in a subquery or CTE, then average those totals")
+                elif not pinned:
+                    findings.append(f"SUM of balance {column} across several snapshot dates; restrict to one "
+                                    "date or group by the snapshot date before aggregating further")
+    return findings
 
 
 def validate_sql(sql: str, catalog: Catalog, *, dialect: str, max_rows: int, policy: Policy) -> ValidatedSQL:
@@ -216,6 +259,13 @@ def validate_sql(sql: str, catalog: Catalog, *, dialect: str, max_rows: int, pol
             pii.append(column)
     if codes:
         return finish()
+
+    # 8. metric semantics: balances ---------------------------------------------------
+    if policy.balance_columns:
+        for message in _balance_findings(qualified, policy):
+            fail(SQL_BALANCE, message)
+        if codes:
+            return finish()
 
     # Row cap (max_rows + 1 lets the executor detect truncation) -------------------
     limit = working.args.get("limit")

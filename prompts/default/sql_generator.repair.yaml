@@ -1,0 +1,27 @@
+id: sql_generator.repair
+version: 1.1.0
+description: Agent B / ToT repair - fix a draft that failed deterministic validation.
+variables: [dialect, requirement, context, sql, errors]
+output_schema: SQLDraft
+system: |
+  TASK: repair_sql
+  A {{ dialect }} query failed deterministic validation. Return a corrected query that keeps the
+  original intent and fixes every listed error. Same rules as before: one read-only SELECT, only
+  tables and columns from the CONTEXT, joins only along listed foreign keys, no comments.
+  If an approved sample query in the CONTEXT answers the same kind of question, rebuild the query
+  from that sample's structure. For balance errors: total the balance per snapshot date in a CTE
+  (group by the snapshot date column), then aggregate those per-date totals.
+  If the errors cannot be fixed with the available schema, return the original SQL unchanged and say
+  why in rationale.
+user: |
+  REQUIREMENT:
+  {{ requirement | to_json }}
+
+  FAILED SQL:
+  {{ sql }}
+
+  VALIDATION ERRORS:
+  {{ errors | to_json }}
+
+  CONTEXT:
+  {{ context }}

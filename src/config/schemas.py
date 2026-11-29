@@ -136,6 +136,7 @@ class TotConfig(_Strict):
 
 class WorkflowConfig(_Strict):
     max_clarification_rounds: int = Field(3, ge=0)
+    max_sql_rejections: int = Field(3, ge=0)
     max_fix_loops: int = Field(2, ge=0)
 
 

@@ -32,7 +32,7 @@ def client():
 def test_capabilities_catalog_explain_and_execute(client, tmp_path):
     caps = client.capabilities()
     assert caps["adapter"] == "postgresql" and caps["table_count"] == 6
-    assert caps["policy_version"] == "pb-policy-1"
+    assert caps["policy_version"] == "pb-policy-2"
     assert len(client.catalog().tables) == 6
     assert client.explain(TOP_SQL)["plan"]["total_cost"] > 0
 

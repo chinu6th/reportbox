@@ -11,6 +11,7 @@
 > **How to use this file:** work through the phases in order. Each phase has tasks (checkboxes), the files it touches, and an **exit gate**. A phase is done only when its gate passes and the work is committed. Tick the boxes as you go, so this file always shows where the project stands.
 
 **Change log**
+- v0.8: **Phase 4 done.** Agents A and B, the Tree-of-Thought subgraph, and the LangGraph workflow with clarification, approval and escalation pauses are built, plus a CLI runner. Live tests exposed balance-aggregation errors, which led to the new deterministic gate `RB-SQL-009` (policy `pb-policy-2`) and stronger prompts. All 7 live scenarios pass.
 - v0.7: **Phase 3 done.** Document intake, curated knowledge base, offline versioned index builder, pinned read-only retriever, reranker and context builder are built. The real index uses OpenAI embeddings. Owner action: review `knowledge/private_banking/data_dictionary.yaml` and set `status: reviewed`.
 - v0.6: **Phase 2 done.** PostgreSQL adapter, sqlglot validator, data policy, guarded query service, MCP server and client, and gateway are built. The app now runs as the read-only `reportbox_reader` login. SQLAlchemy and httpx are no longer dependencies.
 - v0.5: **Phase 1 done**, and sample data was added to `public` (decision 8b): 63 customers and 2,451 fact rows over 24 month-ends. §13 scenarios are rewritten for this data. The agent prompt inventory is written alongside each agent (Phases 4–5); Phase 1 moved the prototype's prompts into `prompts/default/legacy.*`.
@@ -499,13 +500,16 @@ Sizes: **S** ≈ less than 1 day, **M** ≈ 1–2 days, **L** ≈ 3+ days. No da
 
 **Exit gate:** ✅ 170 tests pass (145 offline + 25 `db`). Proven: two builds create two versions; a running retriever stays on its version after a rebuild, and a new process picks up the new active version; failed smoke keeps the previous version; rollback works; on the real index, "Top 10 customers whose AUM > 10M" returns `aum_value` and `dim_customer` text in the top 3; architecture tests confirm only `src/rag/build_index.py` writes the store and nothing imports it; `db` tests confirm the dictionary, glossary and sample queries match the live database.
 
-### Phase 4 — Agents A and B, ToT, LangGraph core (L)
-- [ ] `agents/interpreter.py` (A): `Requirement` with `ambiguities[]`; refuses write intents
-- [ ] `agents/sql_generator.py` (B) + `workflow/tot.py` per §9, dialect from the adapter
-- [ ] `workflow/state.py`, `workflow/graph.py`: intake → … → approve_sql with `interrupt`; step logging decorator on every node
-- [ ] Tests with a fake LLM covering clarify, prune, escalate, approve paths
+### Phase 4 — Agents A and B, ToT, LangGraph core (L) — ✅ DONE 2026-11-29
+- [x] `agents/interpreter.py` (A): `InterpretedRequest` → `Requirement` (measures, dimensions, filters, period, sort, limit, ambiguities, undefined terms); interpretation grounded in retrieved glossary/metric evidence; write intents refused (LLM judgement + deterministic SQL-verb safety net); answered questions never re-asked
+- [x] `agents/sql_generator.py` (B) + `workflow/tot.py`: ToT as a LangGraph subgraph (mappings → drafts → hard gates [validator + EXPLAIN via MCP] → repair → LLM judge + evidence coverage + simplicity → beam/select, escalate below `min_score`); all widths/depths/weights from `settings.tot`
+- [x] `workflow/state.py`, `workflow/graph.py`: interpret → clarify ⟲ / refuse / escalate → ground (retrieval + `SQLContext`) → generate_sql → **approve_sql interrupt** (approve / edit / choose alternative / reject with feedback / cancel; edits re-validated and need a new approval) → execute via MCP; JSON-only checkpointed state; every node `@step`-logged (pauses logged as pauses, not failures); approvals, refusals and requests audited with run metadata (prompt versions, model per agent, index version, adapter)
+- [x] Prompt inventory: `interpreter.parse`, `sql_generator.mapping`, `sql_generator.draft` (1.2.0), `sql_generator.repair` (1.1.0), `sql_judge.score` (1.1.0); domain-neutral (rules come from evidence)
+- [x] **New safety gate `RB-SQL-009`** (found by the live tests): the validator rejects SUM of a balance across several snapshot dates and AVG over raw balance rows; balance and snapshot columns are declared in `policy.yaml` (`pb-policy-2`), so the code stays domain-neutral
+- [x] `python -m src.workflow.cli "<request>" [--auto-approve]`: interactive runner until the UI is rebuilt (Phase 7). The Streamlit app still uses the prototype pipeline until then
+- [x] Tests with a scripted fake LLM: happy path, clarification (+ limit), refusal, undefined metric, weak evidence + rephrase, no valid candidate, EXPLAIN failure, low score, edit (valid/invalid), choose alternative, reject with feedback (+ limit)
 
-**Exit gate:** with a real LLM, scenarios 1–6 (§13) reach SQL approval with correct PostgreSQL SQL, or stop with the correct clarification/escalation; switching the SQL generator's model in `llm.yaml` needs no code change.
+**Exit gate:** ✅ 199 tests pass: 192 offline/`db` + 7 live `llm` scenarios (`tests/e2e/test_phase4_scenarios.py`, run twice green) with real OpenAI `gpt-4o-mini`, the real index, MCP and PostgreSQL. Scenarios 1–4 reach approval and, once approved, their results match the gold sample queries; scenario 5 asks for clarification; scenario 6 escalates naming the undefined metric; scenario 8 (write) is refused. Scenario 4 was correct 5/5 in a repeat run after the prompt and gate fixes. All model choices are in `config/llm.yaml`: no code change needed to switch.
 
 ### Phase 5 — Agents C and D, delivery (M)
 - [ ] `agents/visualizer.py` (C): `ReportSpec` with `claimed_values` for every numeric claim

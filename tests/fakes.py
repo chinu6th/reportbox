@@ -116,3 +116,16 @@ class HashEmbedder:
             norm = math.sqrt(sum(v * v for v in vector)) or 1.0
             vectors.append([v / norm for v in vector])
         return vectors
+
+
+# One shared fake LLM provider for all tests: set FAKE_LLM["model"] to any object with invoke().
+FAKE_LLM: dict = {"model": None}
+
+
+def _register_fake_llm() -> None:
+    from src.llm import register_provider
+
+    register_provider("fake", lambda provider, profile, cfg: FAKE_LLM["model"])
+
+
+_register_fake_llm()

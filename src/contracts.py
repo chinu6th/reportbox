@@ -71,6 +71,8 @@ class Requirement(Contract):
     clarifications: dict[str, str] = Field(default_factory=dict)
     source: Literal["prompt", "document"] = "prompt"
     is_write_request: bool = False
+    undefined_terms: list[str] = Field(default_factory=list)
+    refusal_reason: str = ""
 
 
 # --------------------------------------------------------------------------- retrieval / context
@@ -138,6 +140,8 @@ class SQLCandidate(Contract):
     pruned: bool = False
     prune_reason: str = ""
     rationale: str = ""
+    assumptions: list[str] = Field(default_factory=list)
+    stage: str = ""
 
     @model_validator(mode="after")
     def _hash(self) -> "SQLCandidate":
@@ -165,7 +169,7 @@ class ValidationResult(Contract):
 class Approval(Contract):
     kind: Literal["sql", "report"]
     actor: str
-    decision: Literal["approve", "reject", "edit"]
+    decision: Literal["approve", "reject", "edit", "choose"]
     comment: str = ""
     artifact_hash: str
     timestamp: datetime = Field(default_factory=_utcnow)
@@ -264,3 +268,70 @@ class RunMetadata(Contract):
     prompt_versions: dict[str, str] = Field(default_factory=dict)
     llm_profiles: dict[str, str] = Field(default_factory=dict)
     index_version: str | None = None
+
+
+# --------------------------------------------------------------------------- LLM output schemas
+# What the agents ask the model to return. Kept free of `Any` and open dicts so
+# they also work with providers that enforce strict JSON schemas.
+class InterpretedFilter(Contract):
+    field: str
+    operator: Literal["=", "!=", ">", ">=", "<", "<=", "in", "not in", "between", "like"]
+    value: str
+
+
+class InterpretedRequest(Contract):
+    """Agent A output: the request in business terms, plus what is unclear or not allowed."""
+
+    title: str
+    intent: str
+    measures: list[str]
+    dimensions: list[str]
+    filters: list[InterpretedFilter]
+    time_scope: str
+    sort: list[SortSpec]
+    limit: int | None
+    output: Literal["table", "bar", "line", "pie", "kpi"] | None
+    ambiguities: list[str]
+    undefined_terms: list[str]
+    is_write_request: bool
+    refusal_reason: str
+
+
+class TermTarget(Contract):
+    term: str
+    target: str
+
+
+class MappingProposal(Contract):
+    terms: list[TermTarget]
+    rationale: str
+
+
+class MappingProposals(Contract):
+    """ToT stage 1: alternative business-term -> schema mappings."""
+
+    mappings: list[MappingProposal]
+
+
+class SQLDraft(Contract):
+    sql: str
+    rationale: str
+    assumptions: list[str]
+
+
+class SQLDrafts(Contract):
+    """ToT stage 2: alternative SQL drafts for one mapping."""
+
+    drafts: list[SQLDraft]
+
+
+class JudgeScore(Contract):
+    candidate_id: str
+    semantic: float = Field(ge=0, le=1)
+    reason: str
+
+
+class JudgeScores(Contract):
+    """ToT soft scoring: semantic fit of each candidate to the requirement."""
+
+    scores: list[JudgeScore]

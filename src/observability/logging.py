@@ -227,6 +227,11 @@ def log_event(
     )
 
 
+def _is_pause(error: BaseException) -> bool:
+    """LangGraph interrupts bubble up as GraphBubbleUp subclasses (matched by name: no langgraph import here)."""
+    return any(cls.__name__ == "GraphBubbleUp" for cls in type(error).__mro__)
+
+
 def step(name: str, agent: str | None = None) -> Callable[[F], F]:
     """Decorator: log step.started / step.completed / step.failed with duration."""
 
@@ -246,6 +251,10 @@ def step(name: str, agent: str | None = None) -> Callable[[F], F]:
                     )
                     raise
                 except Exception as error:
+                    if _is_pause(error):  # workflow waiting for human input, not a failure
+                        log_event(Event.STEP_COMPLETED, f"{name} paused, waiting for input",
+                                  duration_ms=(time.perf_counter() - started) * 1000, paused=True)
+                        raise
                     log_event(
                         Event.STEP_FAILED, f"{type(error).__name__}: {error}", outcome="fail",
                         duration_ms=(time.perf_counter() - started) * 1000,

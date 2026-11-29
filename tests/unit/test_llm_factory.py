@@ -6,9 +6,9 @@ from langchain_core.messages import AIMessage
 from src.config import load_config
 from src.contracts import ReportSpec
 from src.llm import get_llm, register_provider
+from tests.fakes import FAKE_LLM
 from src.observability import ReportBoxError, request_context, setup_logging
 
-_holder: dict = {}
 
 
 class FlakyModel:
@@ -30,7 +30,6 @@ class FlakyModel:
         )
 
 
-register_provider("fake", lambda provider, profile, cfg: _holder["model"])
 
 
 @pytest.fixture
@@ -51,7 +50,7 @@ def test_client_uses_agent_profile(fake_llm_config):
 
 def test_run_prompt_logs_prompt_model_and_tokens(fake_llm_config, log_lines):
     setup_logging()
-    _holder["model"] = FlakyModel(0, "plain answer")
+    FAKE_LLM["model"] = FlakyModel(0, "plain answer")
     with request_context("RB-TEST-LLM"):
         text = get_llm("interpreter").run_prompt("legacy.plan", app_name="Demo", title="T", description="D")
     assert text == "plain answer"
@@ -68,7 +67,7 @@ def test_run_prompt_logs_prompt_model_and_tokens(fake_llm_config, log_lines):
 def test_retry_then_success(fake_llm_config, log_lines):
     setup_logging()
     model = FlakyModel(1, "ok")
-    _holder["model"] = model
+    FAKE_LLM["model"] = model
     assert get_llm("interpreter").run("s", "u") == "ok"
     assert model.calls == 2
     events = [line["event"] for line in log_lines() if line["event"].startswith("llm.")]
@@ -78,7 +77,7 @@ def test_retry_then_success(fake_llm_config, log_lines):
 def test_retries_exhausted_raises_coded_error(fake_llm_config, log_lines):
     setup_logging()
     model = FlakyModel(10, "never")
-    _holder["model"] = model
+    FAKE_LLM["model"] = model
     with pytest.raises(ReportBoxError) as error:
         get_llm("interpreter").run("s", "u")
     assert error.value.code == "RB-LLM-003"
@@ -88,7 +87,7 @@ def test_retries_exhausted_raises_coded_error(fake_llm_config, log_lines):
 
 
 def test_structured_output_parsed_into_contract(fake_llm_config):
-    _holder["model"] = FakeListChatModel(
+    FAKE_LLM["model"] = FakeListChatModel(
         responses=['Here: {"title": "AUM", "summary": "S", "chart": {"type": "bar", "x": "segment", "y": ["aum"]}}']
     )
     spec = get_llm("visualizer").structured("s", "u", ReportSpec)
@@ -97,7 +96,7 @@ def test_structured_output_parsed_into_contract(fake_llm_config):
 
 
 def test_bad_structured_output_raises_schema_error(fake_llm_config):
-    _holder["model"] = FakeListChatModel(responses=['{"title": "missing fields"}'] * 5)
+    FAKE_LLM["model"] = FakeListChatModel(responses=['{"title": "missing fields"}'] * 5)
     with pytest.raises(ReportBoxError) as error:
         get_llm("visualizer").structured("s", "u", ReportSpec)
     assert error.value.code == "RB-LLM-002"
@@ -105,11 +104,11 @@ def test_bad_structured_output_raises_schema_error(fake_llm_config):
 
 def test_disabled_llm_raises(fake_llm_config, monkeypatch):
     monkeypatch.setenv("RB__LLM__ENABLED", "false")
-    _holder["model"] = FlakyModel(0, "should not be called")
+    FAKE_LLM["model"] = FlakyModel(0, "should not be called")
     with pytest.raises(ReportBoxError) as error:
         get_llm("interpreter", load_config()).run("s", "u")
     assert error.value.code == "RB-LLM-001"
-    assert _holder["model"].calls == 0
+    assert FAKE_LLM["model"].calls == 0
 
 
 def test_unregistered_provider_raises(config_dir, edit_yaml):
