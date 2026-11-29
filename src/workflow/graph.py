@@ -32,6 +32,7 @@ from typing import Any
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
+from pydantic import ValidationError
 
 from ..agents import interpret, verify, visualize
 from ..agents.sql_generator import SQLGeneratorAgent, clean_sql
@@ -49,6 +50,7 @@ from ..contracts import (
     report_hash,
 )
 from ..observability import Event, ReportBoxError, log_event, new_request_id, request_context, step
+from ..observability.errors import APPROVAL_HASH
 from ..rag import build_context, render_context
 from ..reporting import ReportPackage, deliver, mask_rows, render_chart
 from .state import STAGES, WorkflowState, WorkflowStatus
@@ -61,6 +63,23 @@ REPORT_RESET = {"report": None, "plotted": None, "chart_path": "", "verification
                 "report_feedback": "", "fix_rounds": 0}
 
 
+class NoRetriever:
+    """Retrieval switched off (evaluation baseline): no evidence, no index."""
+
+    index_version = None
+
+    def search(self, query: str, top_k: int | None = None) -> list:
+        return []
+
+
+def _selected(state: dict) -> SQLCandidate:
+    """The SQL under review. Its text must still match its hash (a tampered checkpoint fails closed)."""
+    try:
+        return SQLCandidate.model_validate(state["selected"])
+    except ValidationError:
+        raise ReportBoxError(APPROVAL_HASH, "The selected SQL no longer matches its hash; nothing was run") from None
+
+
 def _dump(items: list[Any]) -> list[dict]:
     return [item.model_dump(mode="json") for item in items]
 
@@ -68,8 +87,13 @@ def _dump(items: list[Any]) -> list[dict]:
 class ReportWorkflow:
     def __init__(self, *, retriever: Any = None, gateway: Any = None, agent: SQLGeneratorAgent | None = None,
                  interpreter_llm: Any = None, visualizer_llm: Any = None, checkpointer: Any = None,
-                 config: Any = None) -> None:
+                 config: Any = None, use_rag: bool = True) -> None:
         self.config = config or get_config()
+        # use_rag=False is the evaluation baseline (eval/run_eval.py --no-rag): no retrieval, the SQL
+        # generator sees the whole schema only. Not meant for normal use.
+        self.use_rag = use_rag
+        if not use_rag:
+            retriever = NoRetriever()
         self._retriever = retriever
         self._gateway = gateway
         self._agent = agent
@@ -125,7 +149,10 @@ class ReportWorkflow:
     def _node_interpret(self, state: WorkflowState) -> dict:
         clarifications = state.get("clarifications", {})
         query = " ".join([state["request_text"], *clarifications.values()])
-        evidence = self.retriever.search(query)
+        # Agent A needs definitions (glossary, metrics, data model), not SQL examples: a retrieved sample
+        # query made it copy the sample's measures and groupings instead of the request's (evaluation, Phase 8).
+        top_k = self.config.settings.rag.top_k
+        evidence = [e for e in self.retriever.search(query, top_k=top_k * 2) if e.doc_type != "sample_query"][:top_k]
         requirement, interpreted = interpret(
             state["request_text"], clarifications=clarifications, evidence=evidence,
             request_id=state["request_id"], app_id=state["app_id"], app_name=self.config.app.display_name,
@@ -190,11 +217,13 @@ class ReportWorkflow:
         gateway = self.gateway
         context = build_context(requirement, evidence, gateway.catalog(), dialect=gateway.adapter_name,
                                 policy_version=gateway.policy.version, max_tokens=rag.max_context_tokens,
-                                min_score=rag.min_score)
+                                min_score=rag.min_score, full_schema_max_tables=rag.full_schema_max_tables)
         update: dict[str, Any] = {"evidence": _dump(evidence), "context": context.model_dump(mode="json"),
                                   "context_text": render_context(context)}
         blocking = [c for c in context.conflicts
                     if c.startswith(("no knowledge evidence", "weak evidence")) or "NOT DEFINED" in c]
+        if not self.use_rag:
+            blocking = []
         ambiguous = [c for c in context.conflicts if "AMBIGUOUS" in c]
         rounds = state.get("clarification_rounds", 0)
         if blocking:
@@ -227,7 +256,7 @@ class ReportWorkflow:
         return update
 
     def _approval_payload(self, state: WorkflowState) -> dict:
-        selected = SQLCandidate.model_validate(state["selected"])
+        selected = _selected(state)
         validation = state.get("validations", {}).get(selected.candidate_id, {})
         return {
             "kind": "sql_approval",
@@ -256,7 +285,7 @@ class ReportWorkflow:
         decision = str(response.get("decision", "")).lower()
         actor = str(response.get("actor", "requester"))
         comment = str(response.get("comment", ""))
-        selected = SQLCandidate.model_validate(state["selected"])
+        selected = _selected(state)
         approvals = list(state.get("approvals", []))
 
         def record(kind_decision: str, artifact_hash: str) -> None:
@@ -327,7 +356,7 @@ class ReportWorkflow:
 
     @step("execute")
     def _node_execute(self, state: WorkflowState) -> dict:
-        selected = SQLCandidate.model_validate(state["selected"])
+        selected = _selected(state)
         try:
             result: QueryResult = self.gateway.execute(
                 sql=selected.sql, sql_hash=selected.sql_hash, approval_ref=state["approval_ref"],
@@ -467,7 +496,7 @@ class ReportWorkflow:
 
     @step("deliver")
     def _node_deliver(self, state: WorkflowState) -> dict:
-        selected = SQLCandidate.model_validate(state["selected"])
+        selected = _selected(state)
         requirement = Requirement.model_validate(state["requirement"])
         result = state["result"]
         package = ReportPackage(

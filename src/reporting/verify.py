@@ -56,6 +56,9 @@ NUMBER_WORDS.update({w: float(v) for w, v in (("thirty", 30), ("forty", 40), ("f
 NUMBER_WORD = re.compile(r"\b(" + "|".join(NUMBER_WORDS) + r")\b", re.IGNORECASE)
 ISO_IN_TEXT = re.compile(r"\b\d{4}-\d{2}-\d{2}(?:[T ][\d:.]+)?\b")
 QUARTER = re.compile(r"\b(?:Q[1-4]|H[12]|FY\d{2,4})\b", re.IGNORECASE)
+PSEUDONYM = re.compile(r"masked-[0-9a-f]{6}|\[masked\]", re.IGNORECASE)  # masked personal data: a label, not a number
+# "highest negative NNA" / "largest outflow" rank by size (absolute value), not by signed value
+NEGATIVE_CONTEXT = re.compile(r"\b(negative|outflows?|loss(es)?|declines?|deficits?|drops?|withdrawals?)\b", re.IGNORECASE)
 SENTENCE = re.compile(r"(?<=[.!?;])\s+")
 MAX_WORDS = re.compile(r"\b(highest|largest|biggest|greatest|maximum|peak(?:ed|s)?|lead(?:s|ing)?|tops|top(?!\s*\d)|"
                        r"ranks?\s+first|number\s+one|strongest|best)\b", re.IGNORECASE)
@@ -74,7 +77,7 @@ class Number:
 
 def extract_numbers(text: str) -> list[Number]:
     """Numbers as written in prose ('12.3 million', '45%', '1,234,567.89', 'nine'). ISO dates and Q1/H2 are skipped."""
-    cleaned = QUARTER.sub(" ", ISO_IN_TEXT.sub(" ", text or ""))
+    cleaned = QUARTER.sub(" ", ISO_IN_TEXT.sub(" ", PSEUDONYM.sub(" ", text or "")))
     numbers = []
     for match in NUMBER.finditer(cleaned):
         decimals = match.group("dec") or ""
@@ -186,6 +189,8 @@ class Verifier:
         for column in self.columns:
             if self.profile.stats[column].kind in ("text", "date") and not is_identifier(column):
                 derived += value_counts(rows, column).values()
+        for sums in self.profile.subtotals.values():  # e.g. NNA per product type across risk levels
+            derived += sums.values()
         self.derived = _Values(derived)
         self.percents = _Values(p for p in percents if p is not None)
 
@@ -367,7 +372,8 @@ class Verifier:
                 (column, key), indexes = next(iter(entities.items()))
                 is_max, is_min = bool(MAX_WORDS.search(sentence)), bool(MIN_WORDS.search(sentence))
                 if (is_max != is_min) and not NOT_FIRST.search(sentence) and measures:
-                    leaders = {m: self._extreme(column, m, highest=is_max) for m in measures}
+                    magnitude = bool(NEGATIVE_CONTEXT.search(sentence))
+                    leaders = {m: self._extreme(column, m, highest=is_max, magnitude=magnitude) for m in measures}
                     if not any(key in names for names in leaders.values()):
                         word = "highest" if is_max else "lowest"
                         best = ", ".join(f"{m}: {', '.join(sorted(n)) or '-'}" for m, n in leaders.items())
@@ -385,7 +391,7 @@ class Verifier:
         self.check("ranking_claims", not ranking, "; ".join(ranking[:5]) or "ranking statements name the right entity")
         self.check("entity_values", not attribution, "; ".join(attribution[:5]) or "values are attributed to the right entity")
 
-    def _extreme(self, column: str, measure: str, *, highest: bool) -> set[str]:
+    def _extreme(self, column: str, measure: str, *, highest: bool, magnitude: bool = False) -> set[str]:
         totals: dict[str, float] = {}
         chart = self.spec.chart
         if chart.aggregation != "none" and column == chart.x and self.plotted:
@@ -399,8 +405,18 @@ class Verifier:
                 if is_number(value):
                     key = label_key(row.get(column))
                     totals[key] = max(totals.get(key, value), value) if highest else min(totals.get(key, value), value)
+        leaders = self._pick(totals, highest, magnitude)
+        subtotals = self.profile.subtotals.get((column, measure))
+        if subtotals:  # "Fund is the lowest" may mean Fund's subtotal across the other category
+            leaders |= self._pick(subtotals, highest, magnitude)
+        return leaders
+
+    @staticmethod
+    def _pick(totals: dict[str, float], highest: bool, magnitude: bool) -> set[str]:
         if not totals:
             return set()
+        if magnitude:
+            totals = {k: abs(v) for k, v in totals.items()}
         target = max(totals.values()) if highest else min(totals.values())
         return {k for k, v in totals.items() if abs(v - target) <= 1e-9 * max(1, abs(target))}
 

@@ -110,7 +110,7 @@ def _docx_blocks(document: Any) -> list[str]:
     return blocks
 
 
-def _read_docx(data: bytes, warnings: list[str]) -> str:
+def _read_docx(data: bytes, warnings: list[str], max_unzipped_mb: float = 50) -> str:
     if data.startswith(OLE_MAGIC):
         raise ReportBoxError(INTAKE_ENCRYPTED, "Document is password protected (or a legacy .doc renamed to .docx)")
     if not data.startswith(ZIP_MAGIC):
@@ -118,8 +118,12 @@ def _read_docx(data: bytes, warnings: list[str]) -> str:
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             names = set(archive.namelist())
+            unzipped = sum(info.file_size for info in archive.infolist())
     except zipfile.BadZipFile as error:
         raise ReportBoxError(INTAKE_CORRUPT, f"Word document cannot be read: {error}") from None
+    if unzipped > max_unzipped_mb * 1024 * 1024:  # zipfile also enforces the declared sizes while reading
+        raise ReportBoxError(INTAKE_SIZE, f"Document expands to {unzipped / 1048576:.1f} MB when unpacked; "
+                                          f"limit is {max_unzipped_mb} MB")
     if "word/document.xml" not in names:
         raise ReportBoxError(INTAKE_MISMATCH, "Archive is not a Word document (word/document.xml missing)")
     if any(name.lower().endswith("vbaproject.bin") for name in names):
@@ -172,7 +176,7 @@ def extract_document(filename: str, data: bytes, config: Any = None) -> IntakeDo
         if extension == ".pdf":
             raw = _read_pdf(data, warnings)
         elif extension == ".docx":
-            raw = _read_docx(data, warnings)
+            raw = _read_docx(data, warnings, limits.max_unzipped_mb)
         else:
             raw = _read_text(data, extension)
         text = normalise_text(raw)

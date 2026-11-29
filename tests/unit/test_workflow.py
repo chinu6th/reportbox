@@ -38,7 +38,8 @@ DRAFTS = {"drafts": [
     {"sql": "SELECT bogus FROM public.dim_customer", "rationale": "broken", "assumptions": []},
     {"sql": ALT_SQL, "rationale": "cte form", "assumptions": []},
 ]}
-REPAIR = {"sql": "SELECT c.segment FROM public.dim_customer c", "rationale": "fixed column", "assumptions": []}
+REPAIR = {"sql": "SELECT c.customer_id, SUM(f.aum_value) AS aum FROM public.fact_portfolio f JOIN public.dim_customer c "
+                 "ON c.customer_id = f.customer_id GROUP BY c.customer_id", "rationale": "fixed column", "assumptions": []}
 # FakeAdapter rows: UHNW 12,000,000.50 and HNW 5,000,000.00 (2024-12-31)
 VIS_OK = {
     "title": "AUM by segment", "summary": "UHNW holds the highest AUM at 12.0 million; total AUM is 17.0 million.",
@@ -146,7 +147,7 @@ def test_happy_path_pauses_for_sql_approval_then_executes(env, tmp_path):
     assert payload["sql_hash"] == sha256_text(GOOD_SQL)
     assert payload["assumptions"] == ["latest month-end"]
     assert payload["tables"] == ["public.dim_customer", "public.fact_portfolio"]
-    assert [a["candidate_id"] for a in payload["alternatives"]] == ["m1-d3", "m1-d2-r"]  # beam of 3
+    assert sorted(a["candidate_id"] for a in payload["alternatives"]) == ["m1-d2-r", "m1-d3"]  # beam of 3
     assert adapter.calls and all(c["op"] == "explain" for c in adapter.calls)  # nothing executed yet
 
     # the broken draft was pruned, repaired, and the invented mapping never reached drafting
@@ -187,7 +188,7 @@ def test_happy_path_pauses_for_sql_approval_then_executes(env, tmp_path):
     assert ("approve_sql", "step.completed") in steps and ("execute", "step.completed") in steps
     assert not any(event == "step.failed" for _, event in steps)
     received = next(line for line in log if line["event"] == "request.received")
-    assert received["prompt_versions"]["sql_generator.draft"] == "1.2.0"
+    assert received["prompt_versions"]["sql_generator.draft"] == "1.4.0"
     assert received["llm_profiles"]["sql_generator"] == "fake:scripted"
     assert received["index_version"] == "vtest"
 
@@ -431,3 +432,98 @@ def test_output_preference_only_when_requested(text, proposed, expected):
     from src.agents.interpreter import requested_output
 
     assert requested_output(text, proposed) == expected
+
+
+
+def test_mapping_targets_may_be_expressions_over_known_columns():
+    from src.workflow.tot import unknown_references
+
+    allowed = {"public.dim_account", "public.dim_account.account_id", "public.dim_account.account_type"}
+    assert unknown_references("public.dim_account.account_type", allowed) == []
+    assert unknown_references("COUNT(public.dim_account.account_id)", allowed) == []
+    assert unknown_references("count(dim_account.account_id)", allowed) == []
+    assert unknown_references("count(*)", allowed) == []
+    assert unknown_references("SUM(public.dim_account.balance)", allowed) == ["public.dim_account.balance"]
+    assert unknown_references("number of accounts", allowed)                  # names no column
+    assert unknown_references("COUNT(DISTINCT a.account_id)", allowed) == []  # alias.column
+    assert unknown_references("COUNT(account_id)", allowed) == []             # bare column
+    assert unknown_references("a.email", allowed) == ["a.email"]              # invented column, even via an alias
+    assert unknown_references("dim_account.customer_id", allowed) == ["dim_account.customer_id"]  # wrong table
+
+
+
+def test_draft_that_ignores_its_mapping_is_pruned(env):
+    # mapping says AUM -> aum_value; a draft that answers with revenue (e.g. copied from a sample) is pruned
+    revenue = ("SELECT c.customer_id, SUM(f.revenue) AS total FROM public.fact_portfolio f JOIN public.dim_customer c "
+               "ON c.customer_id = f.customer_id GROUP BY c.customer_id")
+    workflow, _, _ = env({"draft_sql": {"drafts": [{"sql": revenue, "rationale": "sample", "assumptions": []},
+                                                   {"sql": GOOD_SQL, "rationale": "mapped", "assumptions": []}]}})
+    status = workflow.start("Top 10 customers by AUM")
+    candidates = {c["candidate_id"]: c for c in status.state["candidates"]}
+    assert candidates["m1-d1"]["pruned"] and "RB-SQL-010" in candidates["m1-d1"]["prune_reason"]
+    assert "public.fact_portfolio.aum_value" in candidates["m1-d1"]["prune_reason"]
+    assert "aum_value" in status.payload["sql"]  # selected SQL answers with the mapped measure
+    assert not candidates["m1-d2"]["pruned"]     # the join key customer_id on either table counts as used
+
+
+def test_interpreter_never_sees_sample_queries(env):
+    from src.contracts import Evidence
+
+    sample = Evidence(source_id="sample_query:aum_by_segment", doc_type="sample_query", index_version="vtest",
+                      text="-- question: AUM by segment\nSELECT segment, SUM(aum_value) ...", score=0.9)
+    workflow, model, _ = env()
+    workflow._retriever.evidence = [sample, *workflow._retriever.evidence]
+    workflow.start("Total revenue by customer segment in 2024")
+    interpreter_prompt = model.calls[0][1]
+    assert "sample_query:aum_by_segment" not in interpreter_prompt
+    assert "glossary:aum" in interpreter_prompt
+    later = [user for task, user in model.calls if task == "draft_sql"][0]
+    assert "sample_query:aum_by_segment" in later  # the SQL generator still gets proven patterns
+
+
+
+def test_sql_search_stops_at_its_time_budget(env, monkeypatch):
+    import time as clock
+
+    real = clock.monotonic
+    calls = {"n": 0}
+
+    def slow():  # every look at the clock jumps 200 s: the budget (300 s) runs out before drafting
+        calls["n"] += 1
+        return real() + 200 * calls["n"]
+
+    workflow, model, adapter = env()
+    monkeypatch.setattr("src.workflow.tot.time.monotonic", slow)
+    status = workflow.start("Top customers")
+    assert status.stage == "escalated" and "RB-LLM-005" in status.payload["reason"]
+    assert "draft_sql" not in model.tasks() and adapter.calls == []
+
+
+def test_period_and_misnamed_mapping_checks():
+    from src.contracts import Requirement, TimeScope
+    from src.workflow.tot import misnamed_target, missing_period_values
+
+    req = Requirement(request_id="r", app_id="a", title="t", intent="i", time_scope=TimeScope(description="2024"))
+    assert missing_period_values(req, "SELECT 1 FROM t") == ["2024"]
+    assert missing_period_values(req, "SELECT 1 FROM t WHERE d.year = 2024") == []
+    assert missing_period_values(req, "SELECT 1 FROM t WHERE d.full_date >= '2024-01-01'") == []
+    latest = req.model_copy(update={"time_scope": TimeScope(description="latest month-end")})
+    assert missing_period_values(latest, "SELECT 1") == []
+
+    columns = {"public.dim_customer.segment", "public.dim_customer.risk_profile", "public.fact_portfolio.nna_value",
+               "public.fact_portfolio.aum_value", "public.dim_account.currency"}
+    assert misnamed_target("risk profile", "public.dim_customer.segment", columns) == "public.dim_customer.risk_profile"
+    assert misnamed_target("risk profile", "public.dim_customer.risk_profile", columns) is None
+    assert misnamed_target("net new assets", "public.fact_portfolio.nna_value", columns) is None  # synonym: allowed
+    assert misnamed_target("AUM", "public.fact_portfolio.aum_value", columns) is None
+    assert misnamed_target("account currency", "public.dim_account.currency", columns) is None
+    columns |= {"public.dim_customer.name", "public.dim_customer.customer_id"}
+    assert misnamed_target("customer names", "public.dim_customer.name", columns) is None  # generic column name
+    assert misnamed_target("segments", "public.dim_customer.segment", columns) is None      # plural
+
+
+def test_draft_that_ignores_the_requested_year_is_pruned(env):
+    workflow, _, _ = env({"interpret_request": dict(INTERPRET_OK, time_scope="2024")})
+    status = workflow.start("Top 10 customers by AUM in 2024")
+    pruned = [c for c in status.state["candidates"] if "RB-SQL-011" in (c["prune_reason"] or "")]
+    assert pruned and status.stage == "escalated"  # the scripted drafts never filter on 2024

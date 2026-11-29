@@ -1,5 +1,5 @@
 id: interpreter.parse
-version: 1.1.0
+version: 1.2.0
 description: Agent A - turn a business reporting request into a structured requirement.
 variables: [app_name, request_text, clarifications, evidence]
 output_schema: InterpretedRequest
@@ -9,8 +9,12 @@ system: |
   Translate the business request into a structured requirement in business terms. Do not write SQL.
 
   Rules:
-  - measures: the quantities to report (e.g. totals, counts, averages), named as in the business evidence.
-  - dimensions: how results are grouped or listed. filters: conditions, with values as text.
+  - measures: the quantities the REQUEST asks for (e.g. totals, counts, averages), using the business
+    evidence only to name them correctly. dimensions: how the REQUEST groups or lists results.
+    Take measures and dimensions from the request's own words, never from an example in the evidence
+    (e.g. "revenue by segment" has measure revenue, not AUM; "quarterly" means grouped by quarter).
+  - filters: conditions, with values as text. A condition on a measure applies to its total per result
+    row, not to individual records: "customers with negative NNA" -> field "total NNA", operator "<", value "0".
   - time_scope: the period in words ("latest month-end", "2024", "last 6 completed months");
     use "latest available" when no period is given and the evidence says to default to the latest data.
   - sort and limit: only when the request asks for ranking or "top N".

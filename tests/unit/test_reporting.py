@@ -323,3 +323,41 @@ def test_dates_in_the_request_allow_their_year():
                                                        requirement=REQ, context_text="as of last month"))
     assert verify_report(report, rows, COLUMNS, plotted=plot_data(CHART, rows), requirement=REQ,
                          context_text="Top customers at 2024-12-31 above 10 million").passed
+
+
+def test_superlatives_about_negative_values_rank_by_size():
+    rows = [{"customer_id": 1011, "total_nna": -1196376.19}, {"customer_id": 1043, "total_nna": -563.87},
+            {"customer_id": 1013, "total_nna": -649969.40}]
+    chart = ChartSpec(type="bar", x="customer_id", y=["total_nna"])
+    columns = ["customer_id", "total_nna"]
+
+    def check(summary):
+        report = ReportSpec(title="Negative NNA in 2024", summary=summary, chart=chart, table_columns=columns)
+        return verify_report(report, rows, columns, plotted=plot_data(chart, rows), context_text="2024")
+
+    assert check("Customer 1011 had the highest negative net new assets at -1,196,376.19.").passed
+    assert check("Customer 1011 had the largest outflow.").passed
+    assert check("Customer 1043 had the smallest outflow at -563.87.").passed
+    assert not check("Customer 1043 had the largest outflow.").passed       # wrong by size
+    assert not check("Customer 1013 had the highest negative NNA.").passed  # neither extreme
+
+
+def test_pseudonyms_are_not_numbers_and_subtotals_are_known():
+    assert extract_numbers("Client masked-63e81b leads; [masked] follows. Masked-003147 is next.") == []
+    rows = [{"product_type": "Bond", "risk_level": "Low", "nna": 100.0}, {"product_type": "Bond", "risk_level": "High", "nna": 50.0},
+            {"product_type": "Fund", "risk_level": "Low", "nna": 30.0}]
+    columns = ["product_type", "risk_level", "nna"]
+    chart = ChartSpec(type="table", y=["nna"])
+    from src.reporting.dataset import profile
+
+    assert "subtotal of nna per product_type: Bond=150" in profile(rows, columns).facts_text()
+
+    def check(summary):
+        report = ReportSpec(title="NNA", summary=summary, chart=chart, table_columns=columns)
+        return verify_report(report, rows, columns, plotted={}, context_text="")
+
+    assert check("Bonds brought 150 in net new assets across risk levels.").passed
+    assert check("Fund had the lowest net new assets.").passed      # by product-type subtotal (30 vs 150)
+    assert check("Bond had the highest net new assets.").passed     # by subtotal and by single row
+    assert not check("Fund had the highest net new assets.").passed
+    assert not check("Bonds brought 160 in net new assets across risk levels.").passed

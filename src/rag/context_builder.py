@@ -8,6 +8,8 @@ SQL generation must use this context and nothing else.
 """
 from __future__ import annotations
 
+import re
+
 from ..contracts import Evidence, ForeignKey, Requirement, SQLContext
 from ..db.adapters.base import Catalog
 from ..observability import Event, log_event
@@ -20,6 +22,28 @@ def _relevant_tables(evidence: list[Evidence], catalog: Catalog) -> set[str]:
     for item in evidence:
         lowered = item.text.lower()
         found |= {name for name in names if name.split(".")[-1].lower() in lowered}
+    return found
+
+
+GENERIC = {"total", "sum", "count", "value", "values", "amount", "number", "name", "names", "date", "dates", "type",
+           "level", "the", "and", "per", "by", "avg", "average", "of", "for", "with", "all", "each", "top", "latest",
+           "month", "year", "id", "ids"}
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in re.split(r"[^a-z0-9]+", text.lower()) if len(w) >= 3 and w not in GENERIC}
+
+
+def _term_tables(requirement: Requirement, catalog: Catalog) -> set[str]:
+    """Tables with a column whose name matches a word of the requested measures, dimensions or filters
+    (e.g. "account currency" -> dim_account.currency), so retrieval misses do not hide them."""
+    terms = [*requirement.measures, *requirement.dimensions, *(f.field for f in requirement.filters)]
+    words = set().union(*(_words(t) for t in terms)) if terms else set()
+    found = set()
+    for table in catalog.tables:
+        for column in table.columns:
+            if words & _words(column.name.replace("_", " ")) or column.name.lower() in words:
+                found.add(f"{table.schema_name}.{table.name}")
     return found
 
 
@@ -46,6 +70,7 @@ def build_context(
     policy_version: str,
     max_tokens: int,
     min_score: float,
+    full_schema_max_tables: int = 0,
 ) -> SQLContext:
     conflicts: list[str] = []
     if not evidence:
@@ -61,7 +86,10 @@ def build_context(
         if "NOT DEFINED" in item.text or ("AMBIGUOUS" in item.text and not requirement.measures):
             conflicts.append(f"term needs clarification ({item.source_id}): {definition}")
 
-    tables = _relevant_tables(evidence, catalog)
+    if len(catalog.tables) <= full_schema_max_tables:
+        tables = {f"{t.schema_name}.{t.name}" for t in catalog.tables}  # small schema: show all of it
+    else:
+        tables = _relevant_tables(evidence, catalog) | _term_tables(requirement, catalog)
     if not tables:
         tables = {f"{t.schema_name}.{t.name}" for t in catalog.tables}
         conflicts.append("evidence names no tables; the whole catalog is included")

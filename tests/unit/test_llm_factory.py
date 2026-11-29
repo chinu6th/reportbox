@@ -59,7 +59,7 @@ def test_run_prompt_logs_prompt_model_and_tokens(fake_llm_config, log_lines):
     assert line["agent"] == "interpreter"
     assert line["model"] == "fake-model"
     assert line["prompt_id"] == "sql_judge.score"
-    assert line["prompt_version"] == "1.1.0"
+    assert line["prompt_version"] == "1.2.0"
     assert line["tokens_in"] == 11 and line["tokens_out"] == 7
     assert "prompt_user" not in line  # prompt bodies are off by default
 

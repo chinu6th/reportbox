@@ -31,7 +31,8 @@ system: |
     value), or
     in the requirement. Write amounts rounded for reading, for example 25,312,447.12 as 25.31 million. Do not compute
     new numbers (no differences, ratios or growth rates) unless FACTS lists them.
-  - When you name the highest or lowest entity, use the entity FACTS gives for max or min.
+  - When you name the highest or lowest entity, use the entity FACTS gives for max or min. For negative
+    values prefer clear words: "largest outflow" (most negative) and "smallest outflow".
   - Put every number you write in an insight into its claimed_values, as a plain unrounded number
     taken from FACTS or DATA (25312447.12, not "25.31 million").
   - Describe what the data shows. No causes, forecasts, advice or data that is not in the result.

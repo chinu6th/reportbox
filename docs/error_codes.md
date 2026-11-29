@@ -21,6 +21,7 @@ Format: `RB-<AREA>-<NNN>`. Areas are added as phases are built: `INTAKE` (Phase 
 | RB-LLM-001 | LLM calls are disabled in this environment (`llm.enabled: false`) | Expected in PROD; run LLM steps in DEV/UAT |
 | RB-LLM-002 | The model answered but its output did not match the expected schema, even after retries | Check the prompt version and model in the log line; retry or escalate |
 | RB-LLM-003 | The provider call failed after all retries (network, key, quota, timeout) | Check the API key, quota, network and provider status |
+| RB-LLM-005 | The Tree-of-Thought SQL search used up its time budget (`tot.max_seconds`), usually because the LLM provider is slow or unreachable | Try again later, or raise `tot.max_seconds` |
 | RB-LLM-004 | The provider is unknown or its package is not installed | Install the named package or fix `config/llm.yaml` |
 
 ## Prompts
@@ -57,6 +58,8 @@ Returned by the deterministic validator (`src/safety/sql_validator.py`). The val
 
 | Code | Meaning | What to do |
 |---|---|---|
+| RB-SQL-010 | A Tree-of-Thought draft does not reference a column its own term mapping chose (e.g. it copied a sample query's AUM measure for a revenue request) | Regenerated or repaired automatically; if it persists, rephrase the request |
+| RB-SQL-011 | The request names a year or date (e.g. "in 2024") but a Tree-of-Thought draft never mentions it, so it would report all periods | Regenerated or repaired automatically |
 | RB-APPROVAL-001 | Execution was requested without an approval reference | Approve the SQL first |
 | RB-APPROVAL-002 | The SQL text no longer matches the hash that was approved | Review and approve the changed SQL again |
 | RB-APPROVAL-003 | Delivery requested for a report that was not approved, or whose content (spec, data or SQL) changed after approval | Review and approve the current report |

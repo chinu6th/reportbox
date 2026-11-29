@@ -107,6 +107,9 @@ class DatasetProfile:
     stats: dict[str, ColumnStats] = field(default_factory=dict)
     label_column: str | None = None
     counts: dict[str, dict[str, int]] = field(default_factory=dict)
+    # {(category column, measure column): {category value: sum}} - only when 2+ category columns exist,
+    # e.g. NNA by product type and risk level -> NNA per product type
+    subtotals: dict[tuple[str, str], dict[str, float]] = field(default_factory=dict)
 
     def kinds(self) -> dict[str, str]:
         return {name: s.kind for name, s in self.stats.items()}
@@ -133,6 +136,10 @@ class DatasetProfile:
                              + ", ".join(f"{k}={n}" for k, n in top))
             elif s.kind in ("text", "date") or is_identifier(column):
                 lines.append(f"{column}: {s.distinct} distinct value(s) ({s.kind})")
+        for (category, measure), sums in self.subtotals.items():
+            top = sorted(sums.items(), key=lambda kv: -abs(kv[1]))[:10]
+            lines.append(f"subtotal of {measure} per {category}: "
+                         + ", ".join(f"{k}={fmt_number(round(v, 2))} ({readable(v)})" for k, v in top))
         return "\n".join(lines)
 
 
@@ -176,6 +183,16 @@ def profile(rows: list[dict], columns: list[str] | None = None, *, truncated: bo
         if kind in ("text", "date") and not is_identifier(column):
             result.counts[column] = value_counts(rows, column)
         result.stats[column] = stats
+    categories = [c for c in columns if result.stats[c].kind in ("text", "date") and not is_identifier(c)]
+    if len(categories) >= 2:
+        for category in categories:
+            for measure in result.numeric_columns():
+                sums: dict[str, float] = {}
+                for row in rows:
+                    if is_number(row.get(measure)):
+                        key = label_key(row.get(category))
+                        sums[key] = sums.get(key, 0.0) + float(row[measure])
+                result.subtotals[(category, measure)] = sums
     return result
 
 

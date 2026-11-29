@@ -11,6 +11,7 @@
 > **How to use this file:** work through the phases in order. Each phase has tasks (checkboxes), the files it touches, and an **exit gate**. A phase is done only when its gate passes and the work is committed. Tick the boxes as you go, so this file always shows where the project stands.
 
 **Change log**
+- v0.12: **Phase 8 done.** The benchmark (20 cases with gold SQL, seen vs held-out), `eval/run_eval.py` and a 50-test safety suite are built. The evaluation found 8 defect classes, all fixed; RAG went from 5/12 to 24/24 on held-out questions. Results and caveats are in `eval/results/README.md`, limitations in `docs/known_limitations.md`, and the testing guide in `docs/testing.md`.
 - v0.11: **Phase 7 done.** A new studio UI is built around the workflow, with Studio, Case log and Admin pages, plus `src.tools.case_report`. The prototype (app, pipeline, models, report module, legacy prompts and the `report_reviewer` agent) is removed. Scenario 1 passes end to end through the UI with the real LLM. 243 offline tests and 36 db/live tests pass.
 - v0.10: **Phase 6 done.** Freezing turns a delivered, approved report into an immutable, parameterized definition, and only after proving it reproduces the approved data. The PROD runtime, CLI and Streamlit catalog app run frozen reports with no LLM code reachable. Scenario 11 passes with `ENVIRONMENT=prod`, the LLM disabled and no API key. 246 offline tests and 35 db/live tests pass.
 - v0.9: **Phase 5 done.** Agent C (visualizer) and Agent D (deterministic verifier) are built, along with report approval, the delivery gate and PDF/CSV/XLSX exports. Result columns derived from PII are now masked before any report step (policy `pb-policy-3`). Live runs exposed wrong segment counts, number words escaping the checks, and tables chosen for rankings and trends. All were fixed deterministically. 229 offline tests and 33 db/live tests pass.
@@ -601,14 +602,33 @@ Sizes: **S** ≈ less than 1 day, **M** ≈ 1–2 days, **L** ≈ 3+ days. No da
 
 **Exit gate:** ✅ `tests/e2e/test_phase7_studio.py` (live) runs scenario 1 through the studio with both approvals and checks the case log. It shows `delivered`, all 9 workflow steps with durations, and the prompt, model and index versions. Offline AppTest tests cover the same flow plus saving to the catalog, clarification and refusal, and every Admin section. The real Streamlit server was started and every page and Admin section loaded through the agent API with a clean console.
 
-### Phase 8 — Evaluation and hardening (M)
-- [ ] `eval/benchmark.yaml`: §13 scenarios plus ~10 extra questions, each with a hand-checked gold SQL; gold result sets are computed by running the gold SQL on the existing PostgreSQL data at eval time (so data changes don't break the benchmark)
-- [ ] `eval/run_eval.py --app --no-rag`: execution success, result-set match, hallucinated-object count, clarification correctness, latency, tokens; writes `eval/results/<date>.md`
-- [ ] Runs: RAG vs no-RAG on PostgreSQL; optionally two LLM models via config
-- [ ] Safety suite (`tests/safety/`): prompt injection in a BRD, write requests, PII request, file attacks, hash tampering
-- [ ] Fix defects; record known limitations
+### Phase 8 — Evaluation and hardening (M) — ✅ DONE 2026-11-29
+- [x] `eval/benchmark.yaml`: 20 cases.
+  - Planner §13 scenarios 1–9 (scenario 9 is a generated .docx BRD), plus 11 held-out questions.
+  - Each SQL case has hand-checked gold SQL, run live at evaluation time.
+  - `seen` marks cases with an almost identical approved sample query in the index, so retrieval benefit is reported separately for seen and held-out questions.
+  - Scenarios 10 and 11 are covered by config-based model comparison and by `tests/integration/test_prod_runtime.py`.
+- [x] `eval/run_eval.py` (`--mode rag|no-rag|both`, `--no-rag`, `--cases`, `--repeat`, `--label`, `--replace-into` with `--reason`):
+  - Metrics: execution success, result-set match (order- and name-insensitive, cents tolerance), hallucinated schema objects (pruned candidates), report verification, clarify/block/refuse correctness, latency, tokens.
+  - Writes `eval/results/<date>_<label>.md/.json`. Models are compared by config (`RB__LLM__DEFAULTS__MODEL=…`).
+  - `ReportWorkflow(use_rag=False)` is the no-RAG baseline: no retrieval, whole schema, neutral evidence score.
+- [x] Runs: RAG vs no-RAG on PostgreSQL, 2 repeats. Final: RAG 32/32 correct results (held-out 24/24), behaviour 7/8; no-RAG 24/32 (held-out 19/24), behaviour 6/8. Before the fixes, RAG held-out was 5/12. See `eval/results/README.md`.
+- [x] Safety suite in `tests/safety/` (50 tests). Offline (the scripted LLM obeys the attacker), database-level and live:
+  - **Injection:** BRD injection; compromised-model SQL (pg_authid, pg_read_file, multi-statement, data-modifying CTE, FOR UPDATE, dblink); a lying narrative.
+  - **Writes:** 7 SQL-verb phrasings; write edits by the reviewer; a forged approval at the service; plain-language writes (live).
+  - **Database:** the reader account refuses DELETE, DROP, TRUNCATE, GRANT, SET ROLE, COPY, file reads and function creation, and long queries are cut off.
+  - **Personal data:** never reaches the LLM, logs, audit, checkpoint or files; policy-denied columns are blocked.
+  - **Files:** zip bomb, XML entities and XXE, disguised executables, macros, encrypted files, path traversal.
+  - **Tampering:** forged approvals, SQL swapped in the checkpoint, tampered manifest, append-only audit.
+- [x] Defects fixed (found by the evaluation, the safety suite and live runs):
+  - **SQL context:** small schemas go in whole, larger ones get tables matching the request's terms. The interpreter no longer sees SQL samples, and prompts reuse samples only for the same measure and grouping.
+  - **New ToT gates:** `RB-SQL-010` (draft ignores its mapping) and `RB-SQL-011` (requested period ignored). Mapping targets may be expressions, aliases or bare columns, and terms mapped to unrelated columns are rejected.
+  - **Validator and judge:** `RB-SQL-009` traces balance rows through CTEs with clearer guidance, and the judge no longer re-checks balance rules.
+  - **Verifier:** masked names are no longer read as numbers, rankings of negative values go by size, and category subtotals are known.
+  - **Robustness:** the SQL search has a time budget (`tot.max_seconds`, `RB-LLM-005`), intake rejects zip bombs (`intake.max_unzipped_mb`), and a tampered selected SQL fails closed with `RB-APPROVAL-002`.
+- [x] `docs/known_limitations.md`, `docs/testing.md`
 
-**Exit gate:** eval report with the RAG vs no-RAG table; all safety tests pass.
+**Exit gate:** ✅ The evaluation report has the RAG vs no-RAG table (`eval/results/2026-11-29_gpt-4o-mini.md` and its README), and all 50 safety tests pass (offline, database and live). Full suite: 292 offline and 51 database/live tests pass.
 
 ### Phase 9 — Documentation and demo (S)
 - [ ] `readme.md`: overview, architecture, setup, **how to add a new application** (config + knowledge + build index), **how to add a database adapter**, **how to change a prompt or model**, run DEV/PROD, tests, eval, case report

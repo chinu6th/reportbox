@@ -118,6 +118,10 @@ BALANCE_POLICY = Policy(version="bal-1", balance_columns=["fact_portfolio.aum_va
     "WITH m AS (SELECT r.region, SUM(f.aum_value) AS aum FROM public.fact_portfolio f JOIN public.dim_relationship_manager r "
     "ON r.rm_id = f.rm_id JOIN public.dim_date d ON d.date_id = f.date_id WHERE d.year = 2024 GROUP BY r.region) "
     "SELECT region, AVG(aum) FROM m GROUP BY region",
+    # raw balance rows passed through a CTE, then averaged outside it (seen in the evaluation)
+    "WITH l AS (SELECT c.risk_profile, f.aum_value FROM public.fact_portfolio f JOIN public.dim_customer c "
+    "ON c.customer_id = f.customer_id WHERE f.date_id = (SELECT MAX(date_id) FROM public.fact_portfolio)) "
+    "SELECT risk_profile, AVG(aum_value) FROM l GROUP BY risk_profile",
     # plain sum over all dates
     "SELECT c.segment, SUM(f.aum_value) FROM public.fact_portfolio f JOIN public.dim_customer c "
     "ON c.customer_id = f.customer_id GROUP BY c.segment",

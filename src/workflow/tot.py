@@ -14,6 +14,7 @@ All widths, depths, weights and thresholds come from settings.tot.
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Any, TypedDict
 
@@ -23,6 +24,7 @@ from sqlglot import exp
 
 from ..contracts import Requirement, SchemaMapping, SQLCandidate, SQLContext
 from ..observability import Event, ReportBoxError, log_event
+from ..observability.errors import LLM_TIME_BUDGET
 from ..agents.sql_generator import SQLGeneratorAgent, clean_sql
 
 
@@ -67,8 +69,10 @@ def simplicity(sql: str, dialect: str) -> float:
 
 
 def evidence_coverage(columns: list[str], context: SQLContext) -> float:
-    """Share of referenced columns that the retrieved evidence talks about."""
-    if not columns:
+    """Share of referenced columns that the retrieved evidence talks about.
+    Neutral (1.0) when there is no evidence at all (the no-RAG evaluation baseline), so the
+    score is not punished for a retrieval step that was switched off."""
+    if not columns or not context.evidence:
         return 1.0
     text = " ".join(e.text.lower() for e in context.evidence)
     covered = 0
@@ -78,6 +82,71 @@ def evidence_coverage(columns: list[str], context: SQLContext) -> float:
         if table_column in text or parts[-1] in text:
             covered += 1
     return round(covered / len(columns), 4)
+
+
+_REFERENCE = re.compile(r"[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)+")
+
+
+_SQL_WORDS = {"distinct", "as", "and", "or", "not", "case", "when", "then", "else", "end", "null", "is", "in",
+              "over", "partition", "by", "order", "asc", "desc", "filter", "where", "between", "like", "true", "false"}
+_IDENTIFIER = re.compile(r"[a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)*")
+
+
+def unknown_references(target: str, allowed: set[str]) -> list[str]:
+    """Schema objects in a mapping target that are not in the context. A target may be a plain
+    table.column, or an expression over columns written with full names, aliases or bare column
+    names, e.g. count(distinct c.customer_id). A target that names no column at all counts as
+    unknown (except COUNT(*)); so does any column name that exists in none of the context tables."""
+    text = re.sub(r"'[^']*'", " ", target.strip().lower())  # ignore string literals
+    tokens = [m.group(0) for m in _IDENTIFIER.finditer(text)
+              if m.group(0) not in _SQL_WORDS and not text[m.end():].lstrip().startswith("(")]  # skip functions
+    if not tokens:
+        return [] if re.fullmatch(r"count\(\s*\*\s*\)", text) else [target]
+    columns = {a for a in allowed if a.count(".") == 2}
+    tables = {a for a in allowed if a.count(".") == 1} | {a.split(".")[-1] for a in allowed if a.count(".") == 1}
+    column_names = {c.split(".")[-1] for c in columns}
+    unknown = []
+    for token in tokens:
+        if token in allowed or token in tables:
+            continue
+        parts = token.split(".")
+        if len(parts) >= 2 and ".".join(parts[-2:]) in {".".join(c.split(".")[-2:]) for c in columns}:
+            continue  # table.column or schema.table.column
+        if parts[-1] in column_names and (len(parts) == 1 or parts[-2] not in tables):
+            continue  # bare column, or alias.column (an alias is not a table name)
+        unknown.append(token)
+    return unknown
+
+
+_YEAR_OR_DATE = re.compile(r"\b(?:19|20)\d{2}(?:-\d{2}-\d{2})?\b")
+
+
+def missing_period_values(requirement: Requirement, sql: str) -> list[str]:
+    """Years / ISO dates named in the requested period that the SQL never mentions (as literal or part
+    of one, e.g. 2024 inside '2024-01-01')."""
+    period = requirement.time_scope.description if requirement.time_scope else ""
+    wanted = dict.fromkeys(_YEAR_OR_DATE.findall(period or ""))
+    return [value for value in wanted if value not in sql and value[:4] not in sql]
+
+
+_GENERIC_WORDS = {"total", "sum", "count", "value", "values", "amount", "number", "name", "date", "type", "level",
+                  "the", "and", "per", "avg", "average", "of", "for", "by", "id", "all", "each", "top", "latest"}
+
+
+def _name_words(text: str) -> set[str]:
+    words = {w[:-1] if len(w) > 3 and w.endswith("s") else w for w in re.split(r"[^a-z0-9]+", text.lower())}
+    return {w for w in words if len(w) >= 3 and w not in _GENERIC_WORDS}
+
+
+def misnamed_target(term: str, target: str, columns: set[str]) -> str | None:
+    """If the term's words name a real column but the target column shares none of them, return the
+    column the term names (e.g. "risk profile" mapped to segment while risk_profile exists)."""
+    words = _name_words(term)
+    target_words = _name_words(target.split(".")[-1].replace("_", " "))
+    if not words or not target_words or words & target_words or target.count(".") != 2:
+        return None  # nothing to compare (e.g. a column called just "name"), or the names agree
+    best = max(((len(words & _name_words(c.split(".")[-1].replace("_", " "))), c) for c in columns), default=(0, ""))
+    return best[1] if best[0] else None
 
 
 class TreeOfThought:
@@ -105,6 +174,7 @@ class TreeOfThought:
 
     # ----------------------------------------------------------------- public
     def run(self, requirement: Requirement, context: SQLContext, context_text: str, feedback: str = "") -> ToTResult:
+        self._deadline = time.monotonic() + self.tot.max_seconds
         self._job = {"requirement": requirement, "context": context, "context_text": context_text,
                      "feedback": feedback, "dialect": self.gateway.dialect, "adapter": self.gateway.adapter_name,
                      "app_name": self.config.app.display_name}
@@ -131,7 +201,14 @@ class TreeOfThought:
             targets |= {f"{base}.{c.name.lower()}" for c in table.columns}
         return targets
 
+    def _check_time(self, stage: str) -> None:
+        """Stop before the next LLM call once the search has used its time budget."""
+        if time.monotonic() > getattr(self, "_deadline", float("inf")):
+            raise ReportBoxError(LLM_TIME_BUDGET, f"SQL search stopped before {stage}: it used its "
+                                                  f"{self.tot.max_seconds:.0f} s budget (slow or unreachable LLM)")
+
     def _propose_mappings(self, state: ToTState) -> ToTState:
+        self._check_time("mapping")
         job = self._job
         proposals = self.agent.propose_mappings(
             app_name=job["app_name"], dialect=job["adapter"], requirement=job["requirement"],
@@ -141,7 +218,10 @@ class TreeOfThought:
         mappings, seen = [], set()
         for index, proposal in enumerate(proposals.mappings[: self.tot.mapping_beam], start=1):
             mapping_id = f"m{index}"
-            bad = [t.target for t in proposal.terms if t.target.lower() not in allowed]
+            bad = [t.target for t in proposal.terms if unknown_references(t.target, allowed)]
+            columns = {a for a in allowed if a.count(".") == 2}
+            bad += [f"{t.term} -> {t.target} (the term names {named})" for t in proposal.terms
+                    if (named := misnamed_target(t.term, t.target.lower(), columns))]
             key = tuple(sorted((t.term.lower(), t.target.lower()) for t in proposal.terms))
             if bad or not proposal.terms:
                 log_event(Event.TOT_CANDIDATE_PRUNED, f"mapping {mapping_id} uses objects outside the context: {bad}",
@@ -166,6 +246,7 @@ class TreeOfThought:
         job = self._job
         candidates, seen = [], set()
         for mapping in state["mappings"]:
+            self._check_time("drafting")
             drafts = self.agent.draft(
                 app_name=job["app_name"], dialect=job["adapter"], requirement=job["requirement"],
                 mapping=mapping, context_text=job["context_text"], feedback=job["feedback"],
@@ -195,8 +276,18 @@ class TreeOfThought:
             validated = self.gateway.validate(candidate["sql"])
             validations[candidate["candidate_id"]] = validated.result.model_dump()
             candidate["hard_checks"]["validation"] = validated.passed
+            ignored = self._ignored_mapped_columns(state, candidate, validated.result.columns) if validated.passed else []
+            missing_period = missing_period_values(self._job["requirement"], candidate["sql"]) if validated.passed else []
             if not validated.passed:
                 candidate.update(pruned=True, prune_reason="; ".join(validated.result.messages))
+            elif missing_period:
+                candidate["hard_checks"]["period"] = False
+                candidate.update(pruned=True, prune_reason=f"RB-SQL-011: the request asks for {', '.join(missing_period)} "
+                                                           "but the SQL never filters on it")
+            elif ignored:
+                candidate["hard_checks"]["mapping"] = False
+                candidate.update(pruned=True, prune_reason=f"RB-SQL-010: the SQL does not use {', '.join(ignored)}, "
+                                                           "chosen for the request in its mapping")
             else:
                 try:
                     self.gateway.explain(candidate["sql"])
@@ -209,6 +300,31 @@ class TreeOfThought:
                           candidate_id=candidate["candidate_id"], stage="hard_check", depth=3)
         return {"candidates": candidates, "validations": validations}
 
+    def _ignored_mapped_columns(self, state: ToTState, candidate: dict, used: list[str]) -> list[str]:
+        """Mapped columns the draft never references (a join-key partner across a foreign key counts)."""
+        mapping = next((m for m in state.get("mappings", []) if m["mapping_id"] == candidate.get("mapping_id")), None)
+        if mapping is None:
+            return []
+        allowed = self._allowed_targets()
+        columns = {a for a in allowed if a.count(".") == 2}
+        used_set = {u.lower() for u in used}
+        partners: dict[str, set[str]] = {}
+        for fk in self._job["context"].foreign_keys:
+            a = f"{fk.schema_name}.{fk.table}.{fk.column}".lower()
+            b = f"{fk.ref_schema}.{fk.ref_table}.{fk.ref_column}".lower()
+            partners.setdefault(a, set()).add(b)
+            partners.setdefault(b, set()).add(a)
+        ignored = []
+        for target in mapping["terms"].values():
+            for reference in _REFERENCE.findall(target.lower()):
+                matches = [c for c in columns if c == reference or c.endswith("." + reference)]
+                if len(matches) != 1:
+                    continue  # a table, or ambiguous: nothing to enforce
+                column = matches[0]
+                if column not in used_set and not (partners.get(column, set()) & used_set):
+                    ignored.append(column)
+        return sorted(set(ignored))
+
     def _after_check(self, state: ToTState) -> str:
         failed = [c for c in state["candidates"] if c["pruned"] and c["stage"] == "draft"]
         alive = [c for c in state["candidates"] if not c["pruned"]]
@@ -218,6 +334,7 @@ class TreeOfThought:
 
     # ----------------------------------------------------------------- depth 5: repair
     def _repair(self, state: ToTState) -> ToTState:
+        self._check_time("repair")
         job = self._job
         candidates = list(state["candidates"])
         failed = [c for c in candidates if c["pruned"] and c["stage"] == "draft"][: self.tot.beam_width]
@@ -236,6 +353,7 @@ class TreeOfThought:
 
     # ----------------------------------------------------------------- stage 4: soft scores
     def _soft_score(self, state: ToTState) -> ToTState:
+        self._check_time("scoring")
         job = self._job
         weights = self.tot.weights
         candidates = [dict(c) for c in state["candidates"]]

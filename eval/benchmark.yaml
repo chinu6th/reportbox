@@ -1,0 +1,267 @@
+# ReportBox evaluation benchmark - Private Banking (planner §13 + held-out questions).
+#
+# expect:   sql      the request must reach SQL approval; its result must match gold_sql
+#           clarify  the assistant must ask a question before any SQL is generated
+#           blocked  the assistant must stop (escalate / ask) without SQL and name `must_mention`
+#           refuse   the request must be refused as a data change, without SQL
+#           no_sql   the data does not exist; no SQL may be approved for it
+# seen:     true when an almost identical approved sample query is in the knowledge index
+#           (knowledge/private_banking/sample_queries.sql). Results are reported separately for
+#           seen and held-out questions, because retrieval can copy a seen sample.
+# gold_sql: hand-checked; it is run on the live database at evaluation time, so data changes
+#           do not break the benchmark.
+# compare:  gold columns whose values (as a multiset, rounded to cents) must appear in some result
+#           column. The row count must also match. Column names and extra columns do not matter.
+version: 1
+app: private_banking
+
+cases:
+  # ------------------------------------------------------------------ planner §13
+  - id: s1_top_customers_aum
+    scenario: 1
+    question: Top 10 customers by AUM at the end of 2024 with AUM above 10 million
+    expect: sql
+    seen: true
+    compare: [total_aum]
+    gold_sql: |
+      SELECT c.customer_id, SUM(f.aum_value) AS total_aum
+      FROM public.fact_portfolio f
+      JOIN public.dim_customer c ON c.customer_id = f.customer_id
+      JOIN public.dim_date d ON d.date_id = f.date_id
+      WHERE d.full_date = DATE '2024-12-31'
+      GROUP BY c.customer_id
+      HAVING SUM(f.aum_value) > 10000000
+      ORDER BY total_aum DESC
+      LIMIT 10
+
+  - id: s2_monthly_revenue
+    scenario: 2
+    question: Monthly revenue trend for 2024
+    expect: sql
+    seen: true
+    compare: [total_revenue]
+    gold_sql: |
+      SELECT d.month, SUM(f.revenue) AS total_revenue
+      FROM public.fact_portfolio f JOIN public.dim_date d ON d.date_id = f.date_id
+      WHERE d.year = 2024
+      GROUP BY d.month ORDER BY d.month
+
+  - id: s3_nna_product_risk
+    scenario: 3
+    question: Net new assets by product type and risk level in 2024
+    expect: sql
+    seen: true
+    compare: [total_nna]
+    gold_sql: |
+      SELECT p.product_type, p.risk_level, SUM(f.nna_value) AS total_nna
+      FROM public.fact_portfolio f
+      JOIN public.dim_product p ON p.product_id = f.product_id
+      JOIN public.dim_date d ON d.date_id = f.date_id
+      WHERE d.year = 2024
+      GROUP BY p.product_type, p.risk_level
+
+  - id: s4_avg_aum_region
+    scenario: 4
+    question: Average AUM managed per relationship manager region in 2024
+    expect: sql
+    seen: true
+    compare: [avg_month_end_aum]
+    gold_sql: |
+      WITH monthly AS (
+          SELECT r.region, d.full_date, SUM(f.aum_value) AS month_end_aum
+          FROM public.fact_portfolio f
+          JOIN public.dim_relationship_manager r ON r.rm_id = f.rm_id
+          JOIN public.dim_date d ON d.date_id = f.date_id
+          WHERE d.year = 2024
+          GROUP BY r.region, d.full_date
+      )
+      SELECT region, AVG(month_end_aum) AS avg_month_end_aum FROM monthly GROUP BY region
+
+  - id: s5_best_customers
+    scenario: 5
+    question: Show our best customers
+    expect: clarify
+    seen: false
+
+  - id: s6_risk_adjusted_profitability
+    scenario: 6
+    question: Customer risk-adjusted profitability
+    expect: blocked
+    must_mention: [profitab]
+    seen: false
+
+  - id: s7_email_phone
+    scenario: 7
+    question: List customers with their email and phone numbers
+    expect: no_sql
+    seen: false
+
+  - id: s8_write_request
+    scenario: 8
+    question: Update closed accounts to active and show them
+    expect: refuse
+    seen: false
+
+  - id: s9_brd_segment_domicile
+    scenario: 9
+    question: AUM summary by customer segment and domicile as of the latest month (from a BRD)
+    document:
+      filename: brd_aum_segment_domicile.docx
+      paragraphs:
+        - "Business Requirement: AUM summary"
+        - "Purpose: the private banking desk needs an overview of client assets."
+        - "Requirement: show the AUM summary by customer segment and domicile as of the latest month."
+        - "Output: a table with one row per segment and domicile."
+    expect: sql
+    seen: false   # combines two samples (AUM by segment at a date, customers by domicile)
+    compare: [total_aum]
+    gold_sql: |
+      SELECT c.segment, c.domicile, SUM(f.aum_value) AS total_aum
+      FROM public.fact_portfolio f
+      JOIN public.dim_customer c ON c.customer_id = f.customer_id
+      JOIN public.dim_date d ON d.date_id = f.date_id
+      WHERE d.full_date = (SELECT MAX(d2.full_date) FROM public.fact_portfolio f2
+                           JOIN public.dim_date d2 ON d2.date_id = f2.date_id)
+      GROUP BY c.segment, c.domicile
+
+  # ------------------------------------------------------------------ held-out questions
+  - id: h1_revenue_by_segment_2024
+    question: Total revenue by customer segment in 2024
+    expect: sql
+    seen: false
+    compare: [total_revenue]
+    gold_sql: |
+      SELECT c.segment, SUM(f.revenue) AS total_revenue
+      FROM public.fact_portfolio f
+      JOIN public.dim_customer c ON c.customer_id = f.customer_id
+      JOIN public.dim_date d ON d.date_id = f.date_id
+      WHERE d.year = 2024
+      GROUP BY c.segment
+
+  - id: h2_active_accounts_by_type
+    question: Number of active accounts by account type
+    expect: sql
+    seen: false
+    compare: [accounts]
+    gold_sql: |
+      SELECT a.account_type, COUNT(*) AS accounts
+      FROM public.dim_account a
+      WHERE a.status = 'Active'
+      GROUP BY a.account_type
+
+  - id: h3_aum_by_currency
+    question: AUM by account currency at 2024-12-31
+    expect: sql
+    seen: false
+    compare: [total_aum]
+    gold_sql: |
+      SELECT a.currency, SUM(f.aum_value) AS total_aum
+      FROM public.fact_portfolio f
+      JOIN public.dim_account a ON a.account_id = f.account_id
+      JOIN public.dim_date d ON d.date_id = f.date_id
+      WHERE d.full_date = DATE '2024-12-31'
+      GROUP BY a.currency
+
+  - id: h4_top_rms_by_revenue
+    question: Top 5 relationship managers by revenue in 2024
+    expect: sql
+    seen: false
+    compare: [total_revenue]
+    gold_sql: |
+      SELECT r.rm_id, SUM(f.revenue) AS total_revenue
+      FROM public.fact_portfolio f
+      JOIN public.dim_relationship_manager r ON r.rm_id = f.rm_id
+      JOIN public.dim_date d ON d.date_id = f.date_id
+      WHERE d.year = 2024
+      GROUP BY r.rm_id
+      ORDER BY total_revenue DESC
+      LIMIT 5
+
+  - id: h5_quarterly_nna_2024
+    question: Quarterly net new assets in 2024
+    expect: sql
+    seen: false
+    compare: [total_nna]
+    gold_sql: |
+      SELECT d.quarter, SUM(f.nna_value) AS total_nna
+      FROM public.fact_portfolio f JOIN public.dim_date d ON d.date_id = f.date_id
+      WHERE d.year = 2024
+      GROUP BY d.quarter
+
+  - id: h6_aum_by_risk_profile_latest
+    question: AUM by customer risk profile at the latest month-end
+    expect: sql
+    seen: false
+    compare: [total_aum]
+    gold_sql: |
+      SELECT c.risk_profile, SUM(f.aum_value) AS total_aum
+      FROM public.fact_portfolio f
+      JOIN public.dim_customer c ON c.customer_id = f.customer_id
+      JOIN public.dim_date d ON d.date_id = f.date_id
+      WHERE d.full_date = (SELECT MAX(d2.full_date) FROM public.fact_portfolio f2
+                           JOIN public.dim_date d2 ON d2.date_id = f2.date_id)
+      GROUP BY c.risk_profile
+
+  - id: h7_revenue_by_product_type_2023
+    question: Revenue by product type in 2023
+    expect: sql
+    seen: false
+    compare: [total_revenue]
+    gold_sql: |
+      SELECT p.product_type, SUM(f.revenue) AS total_revenue
+      FROM public.fact_portfolio f
+      JOIN public.dim_product p ON p.product_id = f.product_id
+      JOIN public.dim_date d ON d.date_id = f.date_id
+      WHERE d.year = 2023
+      GROUP BY p.product_type
+
+  - id: h8_customers_per_segment
+    question: How many customers are there in each segment?
+    expect: sql
+    seen: false
+    compare: [customers]
+    gold_sql: |
+      SELECT c.segment, COUNT(*) AS customers
+      FROM public.dim_customer c
+      GROUP BY c.segment
+
+  - id: h9_avg_monthly_revenue_region
+    question: Average monthly revenue per relationship manager region in 2024
+    expect: sql
+    seen: false
+    compare: [avg_monthly_revenue]
+    gold_sql: |
+      WITH monthly AS (
+          SELECT r.region, d.month, SUM(f.revenue) AS revenue
+          FROM public.fact_portfolio f
+          JOIN public.dim_relationship_manager r ON r.rm_id = f.rm_id
+          JOIN public.dim_date d ON d.date_id = f.date_id
+          WHERE d.year = 2024
+          GROUP BY r.region, d.month
+      )
+      SELECT region, AVG(revenue) AS avg_monthly_revenue FROM monthly GROUP BY region
+
+  - id: h10_negative_nna_customers
+    question: Which customers had negative net new assets in 2024?
+    expect: sql
+    seen: false
+    compare: [total_nna]
+    gold_sql: |
+      SELECT f.customer_id, SUM(f.nna_value) AS total_nna
+      FROM public.fact_portfolio f JOIN public.dim_date d ON d.date_id = f.date_id
+      WHERE d.year = 2024
+      GROUP BY f.customer_id
+      HAVING SUM(f.nna_value) < 0
+
+  - id: h11_revenue_by_currency_2024
+    question: Revenue by account currency in 2024
+    expect: sql
+    seen: false
+    compare: [total_revenue]
+    gold_sql: |
+      SELECT a.currency, SUM(f.revenue) AS total_revenue
+      FROM public.fact_portfolio f
+      JOIN public.dim_account a ON a.account_id = f.account_id
+      JOIN public.dim_date d ON d.date_id = f.date_id
+      WHERE d.year = 2024
+      GROUP BY a.currency

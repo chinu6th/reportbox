@@ -46,6 +46,7 @@ CFG_AGENT_UNKNOWN = register("RB-CFG-005", "Agent has no LLM profile", "Add the 
 LLM_DISABLED = register("RB-LLM-001", "LLM is disabled in this environment", "Expected in prod; run LLM steps in dev or uat.")
 LLM_BAD_OUTPUT = register("RB-LLM-002", "LLM output did not match the expected schema", "Check the prompt version and model; retry or escalate.")
 LLM_CALL_FAILED = register("RB-LLM-003", "LLM provider call failed after retries", "Check network, API key, quota and provider status.")
+LLM_TIME_BUDGET = register("RB-LLM-005", "LLM work exceeded its time budget", "The provider is slow or unreachable; try again later or raise tot.max_seconds.")
 LLM_PROVIDER_UNSUPPORTED = register("RB-LLM-004", "LLM provider is unknown or not installed", "Install the provider package or fix llm.yaml.")
 
 # --- Prompts -----------------------------------------------------------------
@@ -62,6 +63,8 @@ SQL_FUNCTION = register("RB-SQL-005", "Forbidden database function", "Remove the
 SQL_TABLE = register("RB-SQL-006", "Table is unknown or not allowed", "Use only tables of the allowlisted schemas.")
 SQL_COLUMN = register("RB-SQL-007", "Column is unknown or ambiguous", "Use existing columns and qualify ambiguous ones.")
 SQL_POLICY = register("RB-SQL-008", "Column is blocked by the data policy", "Remove the column or request a policy change.")
+SQL_MAPPING = register("RB-SQL-010", "SQL does not use the columns chosen for the request", "Use the mapped columns (e.g. revenue, not AUM) or choose another mapping.")
+SQL_PERIOD = register("RB-SQL-011", "SQL ignores the period the request asked for", "Filter on the requested year or date.")
 SQL_BALANCE = register("RB-SQL-009", "Balance aggregated across dates or row by row", "Total the balance per snapshot date first.")
 
 # --- Approval ----------------------------------------------------------------

@@ -203,3 +203,27 @@ def test_ambiguous_term_is_ignored_when_measure_is_known_but_undefined_metric_al
                             policy_version="p1", max_tokens=3000, min_score=0.3)
     assert not any("best_customers" in c for c in context.conflicts)
     assert any("profitability" in c for c in context.conflicts)
+
+
+def test_small_catalogs_go_into_the_context_whole():
+    evidence = [Evidence(source_id="c", doc_type="column", table="public.fact_portfolio", column="aum_value",
+                         index_version="v", text="aum_value: AUM balance", score=0.8)]
+    narrow = build_context(_requirement(), evidence, pb_catalog(), dialect="postgresql", policy_version="p",
+                           max_tokens=5000, min_score=0.3)
+    whole = build_context(_requirement(), evidence, pb_catalog(), dialect="postgresql", policy_version="p",
+                          max_tokens=5000, min_score=0.3, full_schema_max_tables=12)
+    assert len(whole.tables) == len(pb_catalog().tables) > len(narrow.tables)
+
+
+def test_tables_matching_the_requested_terms_are_added():
+    from src.contracts import Requirement
+
+    requirement = Requirement(request_id="r", app_id="a", title="t", intent="AUM by account currency",
+                              measures=["AUM"], dimensions=["account currency", "total value"])
+    evidence = [Evidence(source_id="c", doc_type="column", table="public.fact_portfolio", column="aum_value",
+                         index_version="v", text="aum_value: AUM balance", score=0.8)]
+    context = build_context(requirement, evidence, pb_catalog(), dialect="postgresql", policy_version="p",
+                            max_tokens=5000, min_score=0.3)
+    names = {t.name for t in context.tables}
+    assert "dim_account" in names              # "currency" matches dim_account.currency
+    assert "dim_product" not in names          # generic words ("total", "value") match nothing

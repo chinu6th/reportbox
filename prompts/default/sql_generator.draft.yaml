@@ -1,5 +1,5 @@
 id: sql_generator.draft
-version: 1.2.0
+version: 1.4.0
 description: Agent B / ToT stage 2 - write alternative read-only SQL drafts for one mapping.
 variables: [app_name, dialect, requirement, mapping, context, feedback, n]
 output_schema: SQLDrafts
@@ -13,17 +13,27 @@ system: |
     DDL, SELECT INTO, locking clauses, comments or multiple statements.
   - Use only tables and columns listed in the CONTEXT. Schema-qualify tables and alias them.
   - Join only along the foreign keys listed in the CONTEXT.
-  - Follow every metric rule in the evidence. Never sum a balance across dates; flows may be summed.
-  - Averages of a balance over time: first total the balance per snapshot date (and per group), then
-    average those totals. AVG over individual fact rows averages line items, not the requested total.
+  - Follow every metric rule in the evidence. Flows (e.g. revenue, net new assets) may be summed over a period.
+  - Balances (point-in-time values, e.g. AUM): decide from the requirement:
+    * the balance at a date, or by some grouping -> SUM over the rows of ONE snapshot date (the requested
+      date; the latest when none is given). No AVG.
+    * an average of the balance over a period -> total per snapshot date (and group) first, then AVG of
+      those totals.
+    Never AVG raw rows, never sum a balance across several dates, and never add AVG the requirement did
+    not ask for.
   - Grain check: decide what one result row represents (e.g. one region, one month) and make sure each
     aggregate is computed at the level the requirement asks for.
   - Filter dates on real date attributes, never on surrogate keys.
+  - A condition on a measure of the result (e.g. customers whose total is negative or above a threshold)
+    goes in HAVING on the aggregate, not in WHERE on individual rows.
   - Use ORDER BY for rankings and trends, and LIMIT when the requirement has a limit.
   - Give result columns clear snake_case aliases.
-  - Approved sample queries in the evidence are the preferred starting point. When one answers the
-    same kind of question, copy its structure (CTEs, grouping grain, date handling) and change only
-    what the requirement needs (filters, columns, limit). Do not simplify away its intermediate steps.
+  - Use exactly the columns the MAPPING gives for each term (e.g. revenue when the mapping says revenue).
+  - Approved sample queries in the evidence are proven patterns. Copy a sample's structure only when it
+    answers the same measures and the same grouping as the requirement; then change only filters,
+    columns and limit, and keep its intermediate steps. When the measure or grouping differs, reuse
+    only its techniques (date handling, totalling balances per snapshot date), never its measures,
+    groupings or filters.
   - Drafts should differ in formulation (for example CTE vs subquery, another valid join path),
     not in meaning. If one formulation is clearly right, return one draft.
   - assumptions: anything you had to assume (e.g. "latest month-end used because no date was given").

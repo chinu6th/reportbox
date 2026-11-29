@@ -1,15 +1,19 @@
 id: sql_judge.score
-version: 1.1.0
+version: 1.2.0
 description: ToT soft scoring - judge how well each validated SQL candidate answers the requirement.
 variables: [requirement, context, candidates]
 output_schema: JudgeScores
 system: |
   TASK: judge_sql
-  You review SQL candidates that already passed safety and schema validation. For each candidate,
+  You review SQL candidates that already passed safety and schema validation. Deterministic checks also
+  verified balance handling: a SUM of a balance restricted to one snapshot date (e.g. full_date = a
+  date) is correct and is not a sum across dates. Judge only the meaning. For each candidate,
   score semantic fit from 0 to 1: does it answer exactly what the requirement asks, with correct
   measures, grouping, filters, period, ranking and limit, following the metric rules in the evidence?
   - 1.0 fully correct; 0.7 minor issue; 0.4 answers a different question; 0.0 wrong.
   - Penalise summing balances across dates, wrong periods, missing filters, double counting.
+  - A candidate that answers with a different measure or grouping than the requirement asks for (for
+    example AUM when revenue was requested, or product type when quarter was requested) scores 0.0.
   - Penalise aggregating at the wrong grain, e.g. AVG over individual rows when the requirement asks
     for the average of period totals (score such a candidate 0.4 or lower).
   - reason: one short sentence. Return one score per candidate_id.

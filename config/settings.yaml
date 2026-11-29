@@ -33,6 +33,7 @@ tracing:
 intake:
   max_file_mb: 10
   max_chars: 100000
+  max_unzipped_mb: 50       # a .docx is a zip; its decompressed content may not exceed this (zip bombs)
   allowed_extensions: [.docx, .pdf, .txt, .md]
 
 rag:                        # the index is built offline: python -m src.rag.build_index
@@ -42,6 +43,8 @@ rag:                        # the index is built offline: python -m src.rag.buil
   chunk_overlap: 50
   min_score: 0.3            # best evidence below this is flagged as weak
   max_context_tokens: 3000  # budget for the SQL-generation context
+  full_schema_max_tables: 12 # a catalog with at most this many tables goes into the context whole; larger ones get
+                            # the tables named by the evidence plus tables whose columns match the request's terms
   keep_versions: 3          # index versions kept for rollback
   rerank_weights:
     vector: 0.7
@@ -54,6 +57,7 @@ tot:
   beam_width: 3
   max_depth: 6
   min_score: 0.6
+  max_seconds: 300          # time budget for one SQL search; exceeded -> escalate (RB-LLM-005)
   weights:
     semantic: 0.5
     evidence: 0.3

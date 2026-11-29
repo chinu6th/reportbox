@@ -79,6 +79,7 @@ class TracingConfig(_Strict):
 class IntakeConfig(_Strict):
     max_file_mb: float = Field(10, gt=0)
     max_chars: int = Field(100_000, gt=0)
+    max_unzipped_mb: float = Field(50, gt=0)  # .docx is a zip: cap the decompressed size (zip bombs)
     allowed_extensions: list[str] = Field(default_factory=lambda: [".docx", ".pdf", ".txt", ".md"])
 
 
@@ -96,6 +97,7 @@ class RerankWeights(_Strict):
 
 class RagConfig(_Strict):
     top_k: int = Field(3, ge=1)
+    full_schema_max_tables: int = Field(12, ge=0)  # catalogs this small go into the SQL context whole
     candidate_k: int = Field(10, ge=1)
     chunk_tokens: int = Field(200, gt=0)
     chunk_overlap: int = Field(50, ge=0)
@@ -131,6 +133,7 @@ class TotConfig(_Strict):
     beam_width: int = Field(3, ge=1, le=5)
     max_depth: int = Field(6, ge=1, le=6)
     min_score: float = Field(0.6, ge=0, le=1)
+    max_seconds: float = Field(300, gt=0)  # time budget for one SQL search (slow or failing LLM provider)
     weights: TotWeights = Field(default_factory=TotWeights)
 
 

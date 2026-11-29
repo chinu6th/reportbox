@@ -54,7 +54,7 @@ def test_variables_are_rendered_and_json_filter_works():
     )
     assert "postgresql" in rendered.system
     assert '{"objective": "AUM"}' in rendered.user
-    assert rendered.label == "sql_generator.repair@1.1.0"
+    assert rendered.label == "sql_generator.repair@1.3.0"
 
 
 def test_application_prompt_set_overrides_default(tmp_path):

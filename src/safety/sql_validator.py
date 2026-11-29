@@ -84,6 +84,28 @@ def _function_name(node: exp.Func) -> str:
     return (node.name if isinstance(node, exp.Anonymous) else node.sql_name()).lower()
 
 
+def _raw_passthrough(source: object, name: str, policy: Policy, depth: int = 0) -> str | None:
+    """If ``name`` in a derived table (CTE / subquery scope) is a balance column passed through without
+    aggregation, return that balance column."""
+    if depth > 5 or source is None or isinstance(source, exp.Table) or not hasattr(source, "expression"):
+        return None
+    select = source.expression
+    if not isinstance(select, exp.Select):
+        return None
+    for projection in select.expressions:
+        if projection.alias_or_name.lower() != name.lower():
+            continue
+        inner = projection.unalias()
+        if not isinstance(inner, exp.Column):
+            return None  # aggregated or computed: not raw rows
+        inner_source = source.sources.get(inner.table)
+        if isinstance(inner_source, exp.Table):
+            qualified = f"{inner_source.db}.{inner_source.name}.{inner.name}".lower()
+            return qualified if policy.is_balance(qualified) else None
+        return _raw_passthrough(inner_source, inner.name, policy, depth + 1)
+    return None
+
+
 def _balance_findings(qualified: exp.Expression, policy: Policy) -> list[str]:
     """SUM of a balance must be pinned to one snapshot date; AVG must not run over raw balance rows.
 
@@ -115,11 +137,15 @@ def _balance_findings(qualified: exp.Expression, policy: Policy) -> list[str]:
         for aggregate in select.find_all(exp.Sum, exp.Avg):
             if aggregate.find_ancestor(exp.Select) is not select:
                 continue  # belongs to a nested scope, checked there
-            balances = sorted({r for c in aggregate.find_all(exp.Column) if (r := ref(c)) and policy.is_balance(r)})
-            for column in balances:
+            balances = {r for c in aggregate.find_all(exp.Column) if (r := ref(c)) and policy.is_balance(r)}
+            if isinstance(aggregate, exp.Avg):  # raw balance rows passed through a CTE/subquery are still rows
+                balances |= {r for c in aggregate.find_all(exp.Column)
+                             if (r := _raw_passthrough(scope.sources.get(c.table), c.name, policy))}
+            for column in sorted(balances):
                 if isinstance(aggregate, exp.Avg):
-                    findings.append(f"AVG over individual rows of balance {column}; total it per snapshot date "
-                                    "in a subquery or CTE, then average those totals")
+                    findings.append(f"AVG over individual rows of balance {column}. At one date: SUM over a "
+                                    "single snapshot date, no AVG. Average over time: "
+                                    "average the per-date totals")
                 elif not pinned:
                     findings.append(f"SUM of balance {column} across several snapshot dates; restrict to one "
                                     "date or group by the snapshot date before aggregating further")
