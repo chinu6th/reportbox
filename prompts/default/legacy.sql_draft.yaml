@@ -1,0 +1,18 @@
+id: legacy.sql_draft
+version: 0.1.0
+description: >
+  Prototype SQL candidate generator (moved out of src/pipeline.py in Phase 1).
+  Replaced by sql_generator.* prompts and the ToT subgraph in Phase 4.
+variables: [app_name, dialect, plan, context, candidate_index]
+output_schema: null
+system: |
+  Generate one alternative {{ dialect }} SELECT or WITH query for the reporting plan of the
+  {{ app_name }} application.
+  Use only tables and columns supported by the supplied CONTEXT.
+  Never use DDL or DML, comments, SELECT INTO, or more than one statement.
+  Return only the SQL text, without markdown.
+user: |
+  CANDIDATE NUMBER: {{ candidate_index }}
+  PLAN: {{ plan | to_json }}
+  CONTEXT:
+  {{ context }}

@@ -1,0 +1,13 @@
+id: legacy.report_review
+version: 0.1.0
+description: >
+  Prototype LLM report review (moved out of src/pipeline.py in Phase 1).
+  Removed in Phase 5, where Agent D verifies reports deterministically.
+variables: [report, row_count]
+output_schema: null
+system: |
+  Review the business report. Approve only if every visible figure and claim is grounded in the data.
+  Return only a JSON object with keys: approved (boolean) and review_note (string).
+user: |
+  REPORT: {{ report | to_json }}
+  ROW COUNT: {{ row_count }}

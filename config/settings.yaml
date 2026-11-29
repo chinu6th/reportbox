@@ -1,0 +1,64 @@
+# ReportBox global settings (non-secret).
+# Secrets (API keys, passwords) live only in .env and are referenced by name.
+# Any value can be overridden with an environment variable:
+#   RB__SETTINGS__<KEY>__<SUBKEY>=value   e.g. RB__SETTINGS__ENVIRONMENT=uat
+
+environment: dev            # dev | uat | prod  (prod requires llm.enabled: false)
+active_app: private_banking # file name in config/apps/ (without .yaml)
+
+paths:                      # relative paths are resolved from the project root
+  logs_dir: logs
+  audit_dir: audit
+  vector_store_dir: vector_store
+  reports_dir: reports
+  exports_dir: exports
+  prompts_dir: prompts
+
+logging:
+  level: INFO               # DEBUG | INFO | WARNING | ERROR
+  console: true             # short human-readable lines on stderr
+  per_request_files: true   # logs/requests/<request_id>.jsonl
+  log_prompts: false        # full prompt/response text at DEBUG; honoured only when environment=dev
+  rotate_mb: 10
+  backups: 5
+  modules:                  # per-logger levels
+    httpx: WARNING
+    chromadb: WARNING
+    urllib3: WARNING
+
+tracing:
+  langsmith: false          # needs LANGCHAIN_API_KEY in .env
+  project: ReportBox
+
+intake:
+  max_file_mb: 10
+  max_chars: 100000
+  allowed_extensions: [.docx, .pdf, .txt, .md]
+
+rag:
+  top_k: 3
+  candidate_k: 10
+  chunk_tokens: 200
+  chunk_overlap: 50
+
+tot:
+  mapping_beam: 3
+  drafts_per_mapping: 2
+  beam_width: 3
+  max_depth: 6
+  min_score: 0.6
+  weights:
+    semantic: 0.5
+    evidence: 0.3
+    simplicity: 0.2
+
+workflow:
+  max_clarification_rounds: 3
+  max_fix_loops: 2
+
+verifier:
+  numeric_tolerance: 0.005  # 0.5 %
+
+mcp:                        # used by the prototype src/mcp.py until Phase 2
+  url: null
+  command: null

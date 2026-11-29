@@ -25,21 +25,26 @@ def test_readonly_sql_rejects_insert():
         assert True
 
 
-def test_sqlite_database_url():
-    import src.database as database_module
+def test_postgres_url_built_from_database_profile(monkeypatch):
+    from src.config import DatabaseProfile
 
-    original_url = database_module.DB_URL
-    original_dialect = database_module.DB_DIALECT
-    original_database = database_module.DB_CONFIG["database"]
-    try:
-        database_module.DB_URL = ""
-        database_module.DB_DIALECT = "sqlite"
-        database_module.DB_CONFIG["database"] = "reportbox.db"
-        assert Database().build_url() == "sqlite:///reportbox.db"
-    finally:
-        database_module.DB_URL = original_url
-        database_module.DB_DIALECT = original_dialect
-        database_module.DB_CONFIG["database"] = original_database
+    monkeypatch.setenv("RB_TEST_DB_PASSWORD", "p@ss")
+    profile = DatabaseProfile(
+        adapter="postgresql", host="db.local", port=5433, database="sales",
+        user="reader", password_env="RB_TEST_DB_PASSWORD",
+    )
+    assert Database(profile).build_url() == "postgresql+psycopg://reader:p%40ss@db.local:5433/sales"
+
+
+def test_unavailable_adapter_is_rejected_with_code():
+    import pytest
+
+    from src.config import DatabaseProfile
+    from src.observability import ReportBoxError
+
+    with pytest.raises(ReportBoxError) as error:
+        Database(DatabaseProfile(adapter="mysql", host="h", port=3306, database="d")).build_url()
+    assert error.value.code == "RB-CFG-003"
 
 
 def test_sql_hash_changes_when_sql_changes():

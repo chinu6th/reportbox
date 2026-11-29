@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Profiled | 2026-11-29 (Phase 0), read-only queries |
+| Profiled | 2026-11-29 (Phase 0), read-only queries. Sample data added the same day, see §7 |
 | Server | PostgreSQL 18.6 (Windows, x86_64), `localhost:5432` |
 | Database | **`postgres`** (not `reportbox`; no `reportbox` database exists) |
 | Schema with business data | `public` |
@@ -10,14 +10,16 @@
 
 ## 1. Tables and row counts
 
-| Table | Rows | Primary key | Notes |
-|---|---|---|---|
-| `dim_customer` | 3 | `customer_id` (SERIAL) | |
-| `dim_account` | 3 | `account_id` (SERIAL) | |
-| `dim_product` | 3 | `product_id` (SERIAL) | |
-| `dim_date` | 3 | `date_id` (SERIAL) | Surrogate key 1–3, **not** `YYYYMMDD` |
-| `dim_relationship_manager` | 3 | `rm_id` (SERIAL) | |
-| `fact_portfolio` | 3 | `portfolio_id` (SERIAL, values 4–6) | |
+| Table | Original rows (ids) | After sample data (§7) | Primary key | Notes |
+|---|---|---|---|---|
+| `dim_customer` | 3 (1–3) | 63 | `customer_id` (SERIAL) | |
+| `dim_account` | 3 (1–3) | 82 | `account_id` (SERIAL) | |
+| `dim_product` | 3 (1–3) | 15 | `product_id` (SERIAL) | |
+| `dim_date` | 3 (1–3) | 27 | `date_id` (SERIAL) | Surrogate key, **not** `YYYYMMDD` |
+| `dim_relationship_manager` | 3 (1–3) | 15 | `rm_id` (SERIAL) | |
+| `fact_portfolio` | 3 (4–6) | 2,451 | `portfolio_id` (SERIAL) | |
+
+Sections 2–6 describe the **original** data as profiled in Phase 0.
 
 All five foreign keys from `fact_portfolio` to the dimensions exist, and there are no orphan rows. There are no NULLs in any column.
 
@@ -84,7 +86,7 @@ In Phase 3, the knowledge base must be generated from the **live catalog plus th
 | App connects as | `postgres` | `reportbox_reader` |
 | `pgagent` schema | Visible to `postgres` | Not granted to `reportbox_reader`; excluded from allowlist |
 
-## 6. Impact of 3-row data volume (open decision)
+## 6. Impact of 3-row data volume (resolved: option 2, see §7)
 
 The structure is correct and fully joinable, so SQL generation, validation, execution, MCP, approvals and PDF delivery can all be built and tested on this data. But with three rows:
 
@@ -97,3 +99,25 @@ Options:
 1. **Keep the 3 rows** and scale the scenarios down (works, but weaker demo and evaluation).
 2. **Add more sample rows** to the existing `public` tables (e.g., ~50 customers, 24 monthly dates, ~2,000 fact rows) with a repeatable script that the owner runs once. The existing 3 rows are kept.
 3. **Create a separate schema** (e.g., `pb_demo`) with larger synthetic data, and leave `public` untouched. Needs only a profile change in config.
+
+## 7. Added sample data (2026-11-29)
+
+The owner chose option 2. More rows were added to the same `public` tables by
+`sql/private_banking/seed_sample_data.py`, which is deterministic (fixed random seed).
+
+| Rule | Detail |
+|---|---|
+| Original rows | Untouched: ids 1–3, portfolio ids 4–6 |
+| Added ids | Dimensions ≥ 1001, `portfolio_id` ≥ 100001; sequences moved past the new maximum |
+| Remove / reload | `python sql/private_banking/seed_sample_data.py --remove`, then run it again without flags |
+| Customers | 60 added: Retail 31 / HNW 22 / UHNW 10 in total; 10 domiciles (adds United Kingdom, Switzerland, UAE, India, Hong Kong, Canada, Brazil) |
+| Relationship managers | 12 added, 4 per region (APAC, EMEA, Americas); customers are served by an RM from their domicile's region |
+| Products | 12 added across Equity / Fund / Bond and Low / Medium / High risk |
+| Accounts | 79 added (74 Active / 8 Closed in total); currencies add GBP, CHF, HKD |
+| Dates | 24 month-end snapshots, 2023-01-31 … 2024-12-31 (`date_id` 1001–1024) |
+| Facts | 2,448 added: one row per position (account × product) per month while the position is open; closed accounts stop early; some positions start later |
+| Measures | `aum_value` = point-in-time balance at the snapshot; `revenue` and `nna_value` = flows for that month; 271 rows have negative NNA (outflows) |
+
+Facts checked after loading: 0 orphan rows; 16 customers have AUM above 10 million at 2024-12-31; total revenue was about 5.74 M in 2023 and 6.79 M in 2024.
+
+**Metric rule for the knowledge base (Phase 3):** AUM is a balance, never summed across dates. AUM "for a period" means the latest snapshot in that period. The 3 original rows are on mid-month dates (2023-01-15, 2023-03-10, 2023-07-25), so a query filtering on month-end dates will not include them. Use the latest snapshot per customer within the period when they must be included. Revenue and NNA may be summed over a period.

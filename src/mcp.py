@@ -1,10 +1,16 @@
+"""Prototype MCP client. Replaced in Phase 2 by src/db/mcp_client.py (official MCP SDK).
+
+Phase 1: settings come from config/settings.yaml (mcp.url / mcp.command), and the
+server command is started without a shell.
+"""
 import json
+import shlex
 import subprocess
 from typing import Any
 
 import httpx
 
-from .config import MCP_POSTGRES_COMMAND, MCP_POSTGRES_URL
+from .config import get_config
 
 
 class MCPClient:
@@ -12,12 +18,17 @@ class MCPClient:
         self._process = None
         self._request_id = 0
 
-    def available(self) -> bool:
-        return bool(MCP_POSTGRES_URL or MCP_POSTGRES_COMMAND)
+    @staticmethod
+    def _settings():
+        return get_config().settings.mcp
 
-    def _send_http(self, method: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    def available(self) -> bool:
+        settings = self._settings()
+        return bool(settings.url or settings.command)
+
+    def _send_http(self, url: str, method: str, arguments: dict[str, Any]) -> dict[str, Any]:
         response = httpx.post(
-            MCP_POSTGRES_URL,
+            url,
             json={"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                   "params": {"name": method, "arguments": arguments}},
             timeout=60,
@@ -29,15 +40,15 @@ class MCPClient:
         return payload.get("result", {})
 
     def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        if MCP_POSTGRES_URL:
-            return self._send_http(name, arguments)
-        if not MCP_POSTGRES_COMMAND:
-            raise RuntimeError("No PostgreSQL MCP server configured")
+        settings = self._settings()
+        if settings.url:
+            return self._send_http(settings.url, name, arguments)
+        if not settings.command:
+            raise RuntimeError("No MCP server configured (settings.yaml: mcp.url or mcp.command)")
 
         if self._process is None:
             self._process = subprocess.Popen(
-                MCP_POSTGRES_COMMAND,
-                shell=True,
+                shlex.split(settings.command, posix=False),
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -51,7 +62,7 @@ class MCPClient:
             "params": {"name": name, "arguments": arguments},
         }
         if self._process.stdin is None or self._process.stdout is None:
-            raise RuntimeError("Could not start PostgreSQL MCP server")
+            raise RuntimeError("Could not start the MCP server")
         self._process.stdin.write(json.dumps(request) + "\n")
         self._process.stdin.flush()
         response = json.loads(self._process.stdout.readline())

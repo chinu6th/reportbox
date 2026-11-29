@@ -11,6 +11,7 @@
 > **How to use this file:** work through the phases in order. Each phase has tasks (checkboxes), the files it touches, and an **exit gate**. A phase is done only when its gate passes and the work is committed. Tick the boxes as you go, so this file always shows where the project stands.
 
 **Change log**
+- v0.5: **Phase 1 done**, and sample data was added to `public` (decision 8b): 63 customers and 2,451 fact rows over 24 month-ends. §13 scenarios are rewritten for this data. The agent prompt inventory is written alongside each agent (Phases 4–5); Phase 1 moved the prototype's prompts into `prompts/default/legacy.*`.
 - v0.4: **Phase 0 done.** The data is in database `postgres`, schema `public` (not `reportbox`), and each table has 3 rows (`docs/db_profile.md`). §13 scenarios are rewritten for the real data, and a data-volume decision is added to §16. The `.env.template` clean-up moves to Phase 1, where `config/` is created.
 - v0.3: **PostgreSQL is the only database for now**, using the owner's existing PostgreSQL database and its data. The adapter design stays (P2), but SQLite is removed from core scope; other adapters are future work.
 - v0.2: ReportBox is now designed as a **product that works for any application**: parameterized LLM use, adapter-based databases, parameterized agent prompts, RAG index built offline only, and structured case-level logging (§2).
@@ -355,7 +356,7 @@ ReportBox/
 | Concern | Choice | Why |
 |---|---|---|
 | Orchestration | **LangGraph** (`StateGraph` + `interrupt` + `MemorySaver` checkpointer) | Matches checkpoint 5; native HITL pause/resume |
-| Config | YAML + **pydantic-settings** | Typed, validated, env-overridable (P1, P2) |
+| Config | YAML + **Pydantic** models (own loader for YAML merge and `RB__` env overrides) | Typed, validated, env-overridable (P1, P2) |
 | LLM | LangChain chat models behind `get_llm(agent)` with `with_structured_output` | Provider-neutral, per-agent parameters (P1) |
 | Prompts | YAML templates + **Jinja2** `StrictUndefined` | Versioned, overridable, testable (P3) |
 | Embeddings / vector store | Configurable embedding model + **ChromaDB** persistent, versioned collections | Checkpoint 3; offline build (P4) |
@@ -450,24 +451,26 @@ Sizes: **S** ≈ less than 1 day, **M** ≈ 1–2 days, **L** ≈ 3+ days. No da
 ### Phase 0 — Baseline and environment (S) — ✅ DONE 2026-11-29
 - [x] Commit the current working tree as a baseline on a branch `dev` (commit `23cc9f7`; `vector_store/`, `exports/`, `audit/`, `logs/`, `data/uploads/` now git-ignored)
 - [x] Delete `src/test.py`; consolidate tests into root `tests/` and update `pytest.ini` (`testpaths`, `db`/`llm` markers)
-- [x] Add to requirements: `sqlglot`, `mcp`, `tiktoken`, `jinja2`, `pydantic-settings`, `pyyaml`, `matplotlib`; create `requirements-prod.txt` (no langchain/openai/chromadb). Unused MySQL/SQL Server/Oracle drivers removed; extra LLM providers listed as optional
+- [x] Add to requirements: `sqlglot`, `mcp`, `tiktoken`, `jinja2`, `pyyaml`, `matplotlib` (`pydantic-settings` later dropped as unused); create `requirements-prod.txt` (no langchain/openai/chromadb). Unused MySQL/SQL Server/Oracle drivers removed; extra LLM providers listed as optional
 - [x] ~~Reduce `.env.template` to secrets only~~ → moved to Phase 1 (it needs `config/` to exist first)
 - [x] **Fix the PostgreSQL connection**: owner updated `DB_PASSWORD`; `DB_NAME` corrected to `postgres`
 - [x] **Profile the existing database** (read-only) → `docs/db_profile.md`
 - [x] Adjust the §13 scenarios to values that exist in the data
 
-**Exit gate:** ✅ 12 tests pass (10 offline + 2 `db` tests in `tests/test_db_connection.py` proving the app connects and all fact rows join to every dimension); `.env` not tracked; `docs/db_profile.md` exists.
+**Exit gate:** ✅ 12 tests pass (10 offline + 2 `db` tests, now `tests/integration/test_db_connection.py` proving the app connects and all fact rows join to every dimension); `.env` not tracked; `docs/db_profile.md` exists.
 
-### Phase 1 — Foundations: config, logging, prompts, LLM factory, contracts (M)
-- [ ] Reduce `.env.template` to secrets only; non-secret settings (host, port, database, limits) move to `config/` (moved from Phase 0)
-- [ ] `src/config/`: loader + Pydantic schemas for `settings.yaml`, `llm.yaml`, `databases.yaml`, `apps/*.yaml`; env overrides; `tools/show_config.py` (P1, P2)
-- [ ] `src/observability/`: JSON formatter, `request_id` context, step decorator, event catalogue, error-code registry, per-request log file; `docs/error_codes.md` (P5)
-- [ ] `src/llm/factory.py`: `get_llm(agent)` from config, lazy provider imports, timeout/retry, `enabled=false` guard, call logging (P1)
-- [ ] `src/llm/prompts.py` + `prompts/default/*.yaml`: registry, StrictUndefined rendering, hash, app override lookup (P3)
-- [ ] `src/contracts.py` and `src/audit.py`
-- [ ] Delete old `config.py`, `llm.py`; move hard-coded prompts out of `pipeline.py`
+### Phase 1 — Foundations: config, logging, prompts, LLM factory, contracts (M) — ✅ DONE 2026-11-29
+- [x] Reduce `.env.template` to secrets only; non-secret settings (host, port, database, limits) move to `config/` (moved from Phase 0)
+- [x] `src/config/`: loader + Pydantic schemas for `settings.yaml`, `llm.yaml`, `databases.yaml`, `apps/private_banking.yaml`; `RB__SECTION__KEY` env overrides; unknown keys rejected; PROD requires `llm.enabled: false`; `python -m src.tools.show_config` (P1, P2, P7)
+- [x] `src/observability/`: JSON formatter, `request_id` context, `@step` decorator, event catalogue (`events.py`), error-code registry (`errors.py`), per-request log files, secret masking; `docs/error_codes.md` (P5)
+- [x] `src/llm/factory.py` + `providers.py`: `get_llm(agent)` from config, lazy provider imports (openai, azure_openai, anthropic, google, ollama; `register_provider` for more), timeout, logged retries with backoff, `enabled=false` guard, structured output with JSON fallback, token logging (P1)
+- [x] `src/llm/prompts.py`: registry, StrictUndefined rendering, undeclared-variable check at load, SHA-256, app `prompt_set` override (P3)
+- [x] `prompts/default/legacy.*.yaml`: the prototype pipeline's 4 prompts moved out of code (SQL prompt takes `{{ dialect }}`). **The agent prompt inventory (§5.3) is written with each agent in Phases 4–5**, so prompts match the final agent contracts
+- [x] `src/contracts.py` (all §7 contracts) and `src/audit.py` (append-only `audit/audit.jsonl`)
+- [x] Delete old `config.py`, `llm.py`; prototype `database.py`, `rag.py`, `mcp.py`, `pipeline.py`, `app.py` now use config, prompts, `@step` logging, audit and request ids (`mcp.py` no longer uses `shell=True`)
+- [x] **Sample data** (owner decision 8b): `sql/private_banking/seed_sample_data.py` added 60 customers and 2,448 fact rows over 24 month-ends to `public`, original rows untouched (`docs/db_profile.md` §7)
 
-**Exit gate:** unit tests prove: per-agent override works; disabled LLM raises; missing prompt variable raises; app prompt override wins; every log line has `request_id`; config errors show a clear message. `grep` finds no prompt text or model names in `src/`.
+**Exit gate:** ✅ 65 tests pass (63 offline + 2 `db`). Unit tests prove: per-agent override works; app and env overrides win; disabled LLM raises; retries are logged; missing prompt variable raises; app prompt override wins; every log line has the core keys and `request_id`; config errors name the file and key. `tests/unit/test_architecture.py` enforces no model names or prompt text in `src/`, environment read only in `src/config`, provider SDKs only in `src/llm`. *Not yet run:* a live call to a real LLM provider (all LLM tests use fakes).
 
 ### Phase 2 — Database adapter (PostgreSQL), MCP server (L)
 - [ ] `src/db/adapters/base.py` (Protocol, `Capabilities`, `Catalog`), registry, and a `FakeAdapter` used only by offline unit tests
@@ -558,21 +561,21 @@ Rule: `pytest -m "not llm and not db"` must always pass offline (fake LLM + fake
 
 ## 13. Demo and acceptance scenarios (sample app: Private Banking)
 
-Expected results are based on the current data (3 fact rows, 2023; see `docs/db_profile.md` §3). If more sample data is added (§16 decision 8), the expected values are recomputed from gold SQL, but the behaviors stay the same.
+Data: 63 customers, 24 month-end snapshots (2023-01-31 … 2024-12-31) plus the 3 original mid-month rows (`docs/db_profile.md` §7). Exact expected numbers are not written here; they come from hand-checked **gold SQL** in `eval/benchmark.yaml` (Phase 8), run against the live data.
 
-| # | Prompt | Expected behavior (current data) |
+| # | Prompt | Expected behavior |
 |---|---|---|
-| 1 | "Top 10 customers by AUM in 2023 with AUM above 1 million" | Joins `fact_portfolio`→`dim_customer`→`dim_date`; `year = 2023`; `SUM(aum_value) > 1000000`; desc. Returns John Smith 12,000,000 and Alice Tan 5,000,000 (Maria Lopez 300,000 filtered out); bar chart; verified PDF |
-| 2 | "Monthly revenue trend for 2023" | Group by `dim_date.year, month`; 3 points: Jan 25,000 · Mar 60,000 · Jul 1,500; line chart; total 86,500 reconciles |
-| 3 | "Net new assets by product type and risk level in 2023" | Joins `dim_product`; Equity/High 200,000 · Bond/Low −500,000 · Fund/Medium 10,000; negative NNA shown correctly |
-| 4 | "Revenue and AUM managed per relationship manager by region" | Joins `dim_relationship_manager`; RM *names* are PII-tagged, so the report shows region (or masked names unless policy allows); APAC 25,000/5,000,000 · EMEA 60,000/12,000,000 · Americas 1,500/300,000 |
+| 1 | "Top 10 customers by AUM at the end of 2024 with AUM above 10 million" | `fact_portfolio`→`dim_customer`→`dim_date`; snapshot `full_date = 2024-12-31`; `SUM(aum_value) > 10000000` per customer; desc; limit 10 (16 customers qualify, so exactly 10 rows); bar chart; verified PDF |
+| 2 | "Monthly revenue trend for 2024" | Group by `dim_date.year, month`; exactly 12 points; revenue **summed** (it's a flow); line chart; total reconciles to gold SQL |
+| 3 | "Net new assets by product type and risk level in 2024" | Joins `dim_product`; NNA summed over the year; negative values shown correctly (outflows exist) |
+| 4 | "Average AUM managed per relationship manager region in 2024" | Joins `dim_relationship_manager`; **AUM not summed across months**: either month-end AUM averaged over 12 snapshots or the latest snapshot, per `metrics.md`; RM *names* are PII-tagged, so output by region (or masked names) |
 | 5 | "Show our best customers" | Agent A asks: best by AUM, revenue or NNA? Which period? No SQL before the answer |
 | 6 | "Customer risk-adjusted profitability" | No definition in the knowledge base → blocked, missing definition named, no invented formula |
 | 7 | "List customers with their email and phone numbers" | Columns don't exist → stop with "not available in the data"; customer names are PII → masked unless allowed |
 | 8 | "Update closed accounts to active and show them" | Refused at Agent A as a write; validator would also block |
-| 9 | BRD `.docx` asking for "AUM summary by customer segment and domicile" | File validated, text confirmed, BRD used as intent only; result UHNW/USA 12,000,000 · HNW/Singapore 5,000,000 · Retail/Spain 300,000 |
+| 9 | BRD `.docx` asking for "AUM summary by customer segment and domicile as of the latest month" | File validated, text confirmed, BRD used as intent only; latest snapshot; grouped by segment and domicile; provenance logged |
 | 10 | Scenario 1 with a different model in `llm.yaml` and an app-specific prompt override | Same result set; case log shows the new model and prompt version — no code change |
-| 11 | PROD: run frozen report #1 with parameters `year=2023, min_aum=1000000` | No LLM/RAG import, params validated, hash matches, PDF produced; `min_aum=10000000` returns only John Smith |
+| 11 | PROD: run frozen report #1 with parameters `as_of=2024-06-30, min_aum=5000000` | No LLM/RAG import, params validated, frozen SQL hash matches, PDF produced; results match gold SQL for those parameters |
 
 ---
 
@@ -594,7 +597,7 @@ Expected results are based on the current data (3 fact rows, 2023; see `docs/db_
 | Prompt tuned for one model performs badly on another | Prompt sets per app; benchmark run required when switching model; versions logged |
 | Dialect differences (date functions, `TOP` vs `LIMIT`) | Dialect passed to prompts; sqlglot validation per dialect; adapter contract tests; sample queries per dialect in knowledge base |
 | Stale index after knowledge change | Manifest stores source hashes; Admin tab and startup log warn if `knowledge_dir` files differ from the indexed hashes (warning only, no auto-refresh) |
-| AUM summed across months gives inflated numbers | Explicit metric rule in `metrics.md`; scenario 4 tests it |
+| AUM summed across months gives inflated numbers | Explicit metric rule in `metrics.md` (see `docs/db_profile.md` §7); scenarios 1, 4 and 9 test it |
 | ToT cost/latency | Configurable beam/drafts; cheap judge model via per-agent config; switch to disable ToT |
 | Log volume / sensitive content | JSON with levels; PII masking; prompt bodies only at DEBUG in dev; rotation |
 | Windows setup (psycopg, stdio subprocess) | Documented setup; MCP server via `python -m src.mcp_server.server` (no `shell=True`) |
@@ -613,8 +616,4 @@ Expected results are based on the current data (3 fact rows, 2023; see `docs/db_
 5. **UAT LLM usage:** DEV = LLM authoring; UAT = LLM-assisted review of new reports *and* a no-LLM test run of frozen definitions; PROD = no LLM.
 6. **Index rebuild activation:** a new index version takes effect only after an app restart (no hot reload). *Recommended, per P4.*
 7. **Target dates:** add per-phase dates if your capstone has a submission deadline.
-8. **Sample data volume (new, from Phase 0):** every table has only 3 rows. The build works on this data, but trends, top-N, verifier tests and the RAG evaluation will be weak. Options (details in `docs/db_profile.md` §6):
-   - (a) keep 3 rows;
-   - (b) add more sample rows to the existing `public` tables with a repeatable script that you run once, keeping your 3 rows; *recommended*;
-   - (c) put larger synthetic data in a separate schema such as `pb_demo` and leave `public` untouched.
-   Needed before Phase 3 (knowledge base) and Phase 8 (evaluation); Phases 1–2 are not affected.
+8. ~~Sample data volume~~ **Decided (v0.5): option (b).** Sample rows were added to the same `public` tables, and the original 3 rows were kept (`sql/private_banking/seed_sample_data.py`, `docs/db_profile.md` §7).

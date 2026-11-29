@@ -1,12 +1,20 @@
-import json
-import re
+"""Prototype report pipeline.
+
+Phase 1: prompts come from versioned templates (prompts/default/legacy.*.yaml),
+each step uses its own configured LLM profile, every step is logged with
+duration, and audit records go to the append-only audit trail.
+Phases 4-5 replace this module with the agents and the full LangGraph workflow.
+"""
 from typing import TypedDict
 
 from langgraph.graph import END, StateGraph
 
-from .database import append_audit, database, sql_hash, validate_readonly_sql
-from .llm import LLM, json_object
+from .audit import audit_event
+from .config import get_config
+from .database import database, sql_hash, validate_readonly_sql
+from .llm import get_llm, json_object
 from .models import BusinessRequirement, ExecutionPlan, ReportResult
+from .observability import Event, log_event, step
 from .rag import rag
 
 
@@ -25,9 +33,13 @@ class PipelineState(TypedDict, total=False):
     verification: dict
 
 
+def _candidate_count() -> int:
+    tot = get_config().settings.tot
+    return tot.mapping_beam
+
+
 class ReportPipeline:
     def __init__(self) -> None:
-        self.llm = LLM()
         graph = StateGraph(PipelineState)
         graph.add_node("plan", self.plan)
         graph.add_node("retrieve", self.retrieve)
@@ -38,15 +50,18 @@ class ReportPipeline:
         graph.add_edge("generate_sql", END)
         self.graph = graph.compile()
 
+    @property
+    def app_name(self) -> str:
+        return get_config().app.display_name
+
+    @step("plan", agent="interpreter")
     def plan(self, state: PipelineState) -> PipelineState:
         requirement = state["requirement"]
-        result = json_object(self.llm.run(
-            "Convert the business requirement into JSON. Return only objective, "
-            "dimensions, measures, filters, and chart_type.",
-            json.dumps({
-                "title": requirement.title,
-                "description": requirement.description,
-            }),
+        result = json_object(get_llm("interpreter").run_prompt(
+            "legacy.plan",
+            app_name=self.app_name,
+            title=requirement.title,
+            description=requirement.description,
         ))
         plan = ExecutionPlan(
             objective=result["objective"],
@@ -57,6 +72,7 @@ class ReportPipeline:
         )
         return {"plan": plan}
 
+    @step("retrieve")
     def retrieve(self, state: PipelineState) -> PipelineState:
         plan = state["plan"]
         hits = rag.retrieve(plan.objective)
@@ -68,25 +84,28 @@ class ReportPipeline:
                 f"[evidence-{index}] source={source} distance={hit.get('distance', 'n/a')}\n"
                 f"{hit['text']}"
             )
+        log_event(
+            Event.RAG_RETRIEVED, f"{len(hits)} evidence chunks",
+            sources=[(hit.get("metadata") or {}).get("source") for hit in hits],
+        )
         context = "\n\n".join(evidence)
         schema = database.schema()
         return {"context": f"{context}\n\nDATABASE SCHEMA:\n{schema}"}
 
+    @step("generate_sql", agent="sql_generator")
     def generate_sql(self, state: PipelineState) -> PipelineState:
         plan = state["plan"]
+        llm = get_llm("sql_generator")
         candidates: list[dict] = []
         sql_candidates: list[str] = []
-        for index in range(3):
-            result = self.llm.run(
-                "Generate one alternative PostgreSQL SELECT or WITH query for the plan. "
-                "Use only objects and columns supported by the supplied context. "
-                "Never use DDL/DML, comments, SELECT INTO, or multi-statement SQL. "
-                "Return only SQL without markdown.",
-                json.dumps({
-                    "plan": plan.__dict__,
-                    "context": state["context"],
-                    "candidate_index": index + 1,
-                }),
+        for index in range(_candidate_count()):
+            result = llm.run_prompt(
+                "legacy.sql_draft",
+                app_name=self.app_name,
+                dialect=database.dialect,
+                plan=plan.__dict__,
+                context=state["context"],
+                candidate_index=index + 1,
             )
             sql = result.strip().removeprefix("```sql").removesuffix("```").strip()
             candidate: dict = {"candidate_id": f"candidate-{index + 1}", "sql": sql}
@@ -100,56 +119,45 @@ class ReportPipeline:
                 candidate["pass"] = False
                 candidate["score"] = 0
                 candidate["pruning_reason"] = str(error)
+                log_event(
+                    Event.TOT_CANDIDATE_PRUNED, str(error), outcome="warn",
+                    candidate_id=candidate["candidate_id"],
+                )
             candidates.append(candidate)
 
         passing = [candidate for candidate in candidates if candidate["pass"]]
         if not passing:
-            append_audit({
-                "event": "sql_candidates_rejected",
-                "request_title": state["requirement"].title,
-                "candidate_count": len(candidates),
-                "outcome": "blocked",
-            })
+            audit_event(
+                Event.SQL_CANDIDATES_REJECTED, outcome="fail",
+                request_title=state["requirement"].title, candidate_count=len(candidates),
+            )
             return {"candidates": candidates, "sql_candidates": [], "sql": "", "error": "No safe SQL candidate passed validation"}
         selected = max(passing, key=lambda candidate: candidate["score"])
-        append_audit({
-            "event": "sql_candidates_generated",
-            "request_title": state["requirement"].title,
-            "candidate_count": len(candidates),
-            "selected_candidate": selected["candidate_id"],
-            "sql_hash": sql_hash(selected["sql"]),
-        })
+        audit_event(
+            Event.SQL_CANDIDATES_GENERATED,
+            request_title=state["requirement"].title,
+            candidate_count=len(candidates),
+            selected_candidate=selected["candidate_id"],
+            sql_hash=sql_hash(selected["sql"]),
+        )
         return {"candidates": candidates, "sql_candidates": sql_candidates, "sql": selected["sql"]}
 
-    def execute_sql(self, state: PipelineState) -> PipelineState:
-        if not state.get("sql_approved"):
-            raise RuntimeError("SQL execution blocked: explicit SQL approval is required")
-        try:
-            validate_readonly_sql(state["sql"])
-            return {"data": database.execute(state["sql"], limit=500)}
-        except Exception as error:
-            return {"error": str(error), "data": []}
-
+    @step("develop_report", agent="visualizer")
     def develop_report(self, state: PipelineState) -> PipelineState:
-        result = json_object(self.llm.run(
-            "Create a concise business report from the SQL data. Return JSON with "
-            "title, summary, insights (array), chart_type, and chart_title.",
-            json.dumps({
-                "requirement": state["requirement"].__dict__,
-                "plan": state["plan"].__dict__,
-                "data": state["data"][:100],
-            }),
+        result = json_object(get_llm("visualizer").run_prompt(
+            "legacy.report_develop",
+            requirement=state["requirement"].__dict__,
+            plan=state["plan"].__dict__,
+            data=state["data"][:100],
         ))
         return {"report": result}
 
+    @step("review_report", agent="report_reviewer")
     def review_report(self, state: PipelineState) -> PipelineState:
-        result = json_object(self.llm.run(
-            "Review the report. Return JSON with approved (boolean) and "
-            "review_note (string). Approve only if every visible figure and claim is grounded in the data.",
-            json.dumps({
-                "report": state["report"],
-                "row_count": len(state["data"]),
-            }),
+        result = json_object(get_llm("report_reviewer").run_prompt(
+            "legacy.report_review",
+            report=state["report"],
+            row_count=len(state["data"]),
         ))
         data = state["data"]
         verification = self._verify_report_data(state["report"], data)
@@ -157,6 +165,12 @@ class ReportPipeline:
         note = str(result.get("review_note", "")).strip()
         if not verification["passed"]:
             note = " ".join([note, "Independent data verification failed: " + "; ".join(verification["issues"])]).strip()
+        log_event(
+            Event.VERIFIER_PASSED if verification["passed"] else Event.VERIFIER_FAILED,
+            "; ".join(verification["issues"]) or "deterministic checks passed",
+            outcome="ok" if verification["passed"] else "fail",
+            row_count=verification["row_count"],
+        )
         return {"approved": approved, "review_note": note, "verification": verification}
 
     def _verify_report_data(self, report: dict, data: list[dict]) -> dict:
@@ -168,7 +182,7 @@ class ReportPipeline:
         if not report.get("summary"):
             issues.append("report summary is missing")
         row_count = len(data)
-        if row_count > 500:
+        if row_count > database.profile.preview_rows:
             issues.append("returned row count exceeds preview limit")
         return {
             "passed": not issues,
@@ -198,14 +212,14 @@ class ReportPipeline:
         result.sql_hash = sql_hash(result.sql)
         result.sql_approved = True
         result.sql_approval_actor = actor
-        append_audit({
-            "event": "sql_approved",
-            "request_title": result.requirement.title,
-            "actor": actor,
-            "sql_hash": result.sql_hash,
-        })
+        audit_event(
+            Event.APPROVAL_SQL_GRANTED, actor=actor,
+            request_title=result.requirement.title, sql_hash=result.sql_hash,
+        )
+        log_event(Event.APPROVAL_SQL_GRANTED, f"SQL approved by {actor}", sql_hash=result.sql_hash[:12])
         return self.execute_approved(result)
 
+    @step("execute")
     def execute_approved(self, result: ReportResult) -> ReportResult:
         if not result.sql_approved:
             raise RuntimeError("SQL execution blocked: explicit SQL approval is required")
@@ -214,22 +228,20 @@ class ReportPipeline:
         if exact_hash != result.sql_hash:
             raise RuntimeError("SQL changed after approval; reapproval is required")
         try:
-            result.data = database.execute(result.sql, limit=500)
+            result.data = database.execute(result.sql, limit=database.profile.preview_rows)
         except Exception as error:
-            append_audit({
-                "event": "sql_execution_failed",
-                "request_title": result.requirement.title,
-                "sql_hash": exact_hash,
-                "error": str(error),
-            })
+            audit_event(
+                Event.DB_FAILED, outcome="fail",
+                request_title=result.requirement.title, sql_hash=exact_hash, error=str(error),
+            )
             raise
 
-        append_audit({
-            "event": "sql_executed",
-            "request_title": result.requirement.title,
-            "sql_hash": exact_hash,
-            "row_count": len(result.data),
-        })
+        audit_event(
+            Event.DB_EXECUTED,
+            request_title=result.requirement.title, sql_hash=exact_hash, row_count=len(result.data),
+        )
+        log_event(Event.DB_EXECUTED, f"{len(result.data)} rows", adapter=database.dialect,
+                  sql_hash=exact_hash[:12], row_count=len(result.data))
 
         review_state: PipelineState = {
             "requirement": result.requirement,
@@ -245,13 +257,12 @@ class ReportPipeline:
         result.approved = bool(reviewed["approved"])
         result.review_note = str(reviewed["review_note"])
         result.verification = reviewed["verification"]
-        append_audit({
-            "event": "report_reviewed",
-            "request_title": result.requirement.title,
-            "sql_hash": exact_hash,
-            "approved": result.approved,
-            "verification": result.verification,
-        })
+        audit_event(
+            Event.VERIFIER_PASSED if result.verification.get("passed") else Event.VERIFIER_FAILED,
+            outcome="ok" if result.verification.get("passed") else "fail",
+            request_title=result.requirement.title, sql_hash=exact_hash,
+            approved=result.approved, verification=result.verification,
+        )
         return result
 
     def approve_report(self, result: ReportResult, actor: str = "requester") -> ReportResult:
@@ -260,11 +271,10 @@ class ReportPipeline:
         if not result.approved or not result.verification.get("passed"):
             raise RuntimeError("Final approval blocked: report verification failed")
         result.final_approval_actor = actor
-        append_audit({
-            "event": "final_report_approved",
-            "request_title": result.requirement.title,
-            "actor": actor,
-            "sql_hash": result.sql_hash,
-            "report_title": result.report.get("title", ""),
-        })
+        audit_event(
+            Event.APPROVAL_REPORT_GRANTED, actor=actor,
+            request_title=result.requirement.title, sql_hash=result.sql_hash,
+            report_title=result.report.get("title", ""),
+        )
+        log_event(Event.APPROVAL_REPORT_GRANTED, f"Report approved by {actor}")
         return result

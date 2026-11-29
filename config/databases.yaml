@@ -1,0 +1,17 @@
+# ReportBox database connection profiles (P2).
+# Each profile names an adapter; applications pick a profile in config/apps/<app>.yaml.
+# Passwords are referenced by environment-variable name (password_env), never stored here.
+# Available adapters in this build: postgresql
+
+pb_postgres:
+  adapter: postgresql
+  host: localhost
+  port: 5432
+  database: postgres
+  user: postgres             # Phase 2 switches the app to the read-only reportbox_reader role
+  password_env: DB_PASSWORD
+  schemas: [public]          # allowlist; the pgagent schema in this database is excluded
+  max_rows: 5000
+  preview_rows: 500
+  statement_timeout_ms: 30000
+  lock_timeout_ms: 5000

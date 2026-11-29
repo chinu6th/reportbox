@@ -1,19 +1,23 @@
+"""Prototype database access.
+
+Phase 1: reads its connection from the application's database profile
+(config/databases.yaml) instead of environment variables. Phase 2 replaces this
+module with the adapter interface (src/db/adapters) and the sqlglot validator.
+"""
 import re
 from hashlib import sha256
-from pathlib import Path
-import json
-from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import quote_plus
 
 import pandas as pd
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
-from .config import DB_CONFIG, DB_DIALECT, DB_DRIVER, DB_URL
+from .config import DatabaseProfile, get_config
 from .mcp import mcp
+from .observability.errors import CFG_ADAPTER_UNAVAILABLE, ReportBoxError
 
 FORBIDDEN = re.compile(
     r"\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|CREATE|GRANT|REVOKE|COPY|CALL|EXEC|EXECUTE|MERGE)\b",
@@ -21,7 +25,8 @@ FORBIDDEN = re.compile(
 )
 MULTI_STATEMENT = re.compile(r";")
 SELECT_INTO = re.compile(r"\bINTO\b", re.IGNORECASE)
-FUNCTION_ALLOWLIST = re.compile(r"\b(pg_sleep|dblink|lo_import|lo_export|set_config)\s*\(", re.IGNORECASE)
+FUNCTION_DENYLIST = re.compile(r"\b(pg_sleep|dblink|lo_import|lo_export|set_config)\s*\(", re.IGNORECASE)
+SQLALCHEMY_DRIVERS = {"postgresql": "postgresql+psycopg"}
 
 
 def validate_readonly_sql(sql: str) -> None:
@@ -39,7 +44,7 @@ def validate_readonly_sql(sql: str) -> None:
         raise ValueError("Write and DDL operations are forbidden")
     if re.match(r"(?is)^SELECT\b", cleaned) and SELECT_INTO.search(cleaned):
         raise ValueError("SELECT INTO is forbidden")
-    if FUNCTION_ALLOWLIST.search(cleaned):
+    if FUNCTION_DENYLIST.search(cleaned):
         raise ValueError("Disallowed database function")
     if re.search(r"--|/\*|\*/", cleaned):
         raise ValueError("SQL comments are forbidden")
@@ -50,80 +55,58 @@ def sql_hash(sql: str) -> str:
     return sha256(sql.strip().encode("utf-8")).hexdigest()
 
 
-def append_audit(event: dict[str, Any]) -> None:
-    root = Path(__file__).resolve().parents[1]
-    audit_path = root / "audit" / "audit_log.json"
-    audit_path.parent.mkdir(parents=True, exist_ok=True)
-    existing: list[Any] = []
-    if audit_path.exists():
-        try:
-            existing = json.loads(audit_path.read_text(encoding="utf-8"))
-            if not isinstance(existing, list):
-                existing = []
-        except json.JSONDecodeError:
-            existing = []
-    record = dict(event)
-    record["timestamp"] = datetime.now(timezone.utc).isoformat()
-    existing.append(record)
-    audit_path.write_text(json.dumps(existing, indent=2), encoding="utf-8")
-
-
 class Database:
-    def __init__(self) -> None:
+    def __init__(self, profile: DatabaseProfile | None = None) -> None:
+        self._profile = profile
         self.engine: Engine | None = None
 
+    @property
+    def profile(self) -> DatabaseProfile:
+        if self._profile is None:
+            self._profile = get_config().database()
+        return self._profile
+
+    @property
+    def dialect(self) -> str:
+        return self.profile.adapter
+
     def build_url(self) -> str:
-        if DB_URL:
-            return DB_URL
-        dialect = DB_DIALECT.lower()
-        driver = DB_DRIVER or {
-            "postgresql": "psycopg",
-            "mysql": "pymysql",
-            "mssql": "pyodbc",
-            "oracle": "oracledb",
-            "sqlite": "sqlite",
-        }.get(dialect)
-        if dialect == "sqlite":
-            database = DB_CONFIG["database"]
-            return f"sqlite:///{database}"
-        if not driver:
-            raise RuntimeError(f"Unsupported database dialect: {dialect}")
-        user = quote_plus(str(DB_CONFIG["user"]))
-        password = quote_plus(str(DB_CONFIG["password"]))
-        host = DB_CONFIG["host"]
-        port = DB_CONFIG["port"]
-        database = quote_plus(str(DB_CONFIG["database"]))
-        return f"{dialect}+{driver}://{user}:{password}@{host}:{port}/{database}"
+        profile = self.profile
+        driver = SQLALCHEMY_DRIVERS.get(profile.adapter)
+        if driver is None:
+            raise ReportBoxError(
+                CFG_ADAPTER_UNAVAILABLE,
+                f"Database adapter '{profile.adapter}' is not available in this build",
+                adapter=profile.adapter,
+                available=sorted(SQLALCHEMY_DRIVERS),
+            )
+        user = quote_plus(str(profile.user or ""))
+        password = quote_plus(profile.password() or "")
+        database = quote_plus(str(profile.database or ""))
+        return f"{driver}://{user}:{password}@{profile.host}:{profile.port}/{database}"
 
     def connect(self) -> Engine:
         if self.engine is None:
             self.engine = create_engine(self.build_url(), poolclass=NullPool)
         return self.engine
 
-    def execute(self, sql: str, limit: int = 1000) -> list[dict[str, Any]]:
+    def execute(self, sql: str, limit: int | None = None) -> list[dict[str, Any]]:
         validate_readonly_sql(sql)
+        limit = limit or self.profile.preview_rows
         sql = sql.strip().rstrip(";")
-        if not re.search(r"(?is)\b(LIMIT|FETCH|TOP)\b", sql):
-            dialect = DB_DIALECT.lower()
-            if dialect.startswith("postgres") or dialect in {"mysql", "sqlite"}:
-                sql = f"{sql}\nLIMIT {limit}"
-            elif dialect.startswith("mssql"):
-                if re.match(r"(?is)^SELECT\b", sql):
-                    sql = re.sub(r"(?is)^SELECT\b", f"SELECT TOP {limit}", sql, count=1)
-            elif dialect.startswith("oracle"):
-                sql = f"{sql}\nFETCH FIRST {limit} ROWS ONLY"
+        if not re.search(r"(?is)\b(LIMIT|FETCH)\b", sql):
+            sql = f"{sql}\nLIMIT {int(limit)}"
 
-        if mcp.available() and DB_DIALECT.lower().startswith("postgres"):
+        if mcp.available():
             result = mcp.call_tool("execute_sql", {"sql": sql})
             if isinstance(result, dict):
                 rows = result.get("rows")
                 if isinstance(rows, list):
                     return rows
-            text = result.get("content", []) if isinstance(result, dict) else []
-            if text:
-                for item in text:
-                    if item.get("type") == "text":
-                        return pd.read_json(item["text"], orient="records").to_dict("records")
+            content = result.get("content", []) if isinstance(result, dict) else []
+            for item in content:
+                if item.get("type") == "text":
+                    return pd.read_json(item["text"], orient="records").to_dict("records")
             raise RuntimeError("PostgreSQL MCP server returned no SQL rows")
 
         try:
@@ -137,16 +120,15 @@ class Database:
             raise RuntimeError(f"Database query failed: {error}") from error
 
     def schema(self) -> str:
-        from sqlalchemy import inspect
-
         inspector = inspect(self.connect())
         lines = []
-        for table in inspector.get_table_names():
-            columns = [
-                f"{column['name']} ({column['type']})"
-                for column in inspector.get_columns(table)
-            ]
-            lines.append(f"{table}: " + ", ".join(columns))
+        for schema_name in self.profile.schemas:
+            for table in inspector.get_table_names(schema=schema_name):
+                columns = [
+                    f"{column['name']} ({column['type']})"
+                    for column in inspector.get_columns(table, schema=schema_name)
+                ]
+                lines.append(f"{table}: " + ", ".join(columns))
         return "\n".join(lines)
 
 

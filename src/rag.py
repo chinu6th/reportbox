@@ -1,48 +1,54 @@
+"""Prototype RAG store.
+
+Phase 1: the vector-store path and embedding model come from config.
+Phase 3 replaces this module with an offline index builder (src/rag/build_index.py)
+and a read-only, version-pinned retriever, and removes ``index()`` from the app (P4).
+"""
 from pathlib import Path
 from typing import Iterable
 
 import chromadb
 from chromadb.utils import embedding_functions
-from openai import OpenAI
-from pypdf import PdfReader
 from docx import Document as DocxDocument
 from openpyxl import load_workbook
+from pypdf import PdfReader
 
-from .config import CHROMA_PATH, EMBEDDING_MODEL, OPENAI_API_KEY
+from .config import get_config
 
 
 class RAG:
     def __init__(self) -> None:
-        self.client = chromadb.PersistentClient(path=CHROMA_PATH)
-        if OPENAI_API_KEY:
-            openai_embedding = embedding_functions.OpenAIEmbeddingFunction(
-                api_key=OPENAI_API_KEY,
-                model_name=EMBEDDING_MODEL,
+        config = get_config()
+        self.client = chromadb.PersistentClient(path=str(config.path(config.settings.paths.vector_store_dir)))
+        embeddings = config.llm.embeddings
+        provider = config.llm.providers[embeddings.provider]
+        api_key = provider.api_key(embeddings.provider, required=False)
+        if embeddings.provider == "openai" and api_key:
+            embedding_function = embedding_functions.OpenAIEmbeddingFunction(
+                api_key=api_key,
+                model_name=embeddings.model,
             )
         else:
-            openai_embedding = embedding_functions.DefaultEmbeddingFunction()
+            embedding_function = embedding_functions.DefaultEmbeddingFunction()
         self.collection = self.client.get_or_create_collection(
             "reportbox",
-            embedding_function=openai_embedding,
+            embedding_function=embedding_function,
         )
 
     def _read_file(self, path: Path) -> str:
-        if path.suffix.lower() == ".pdf":
+        suffix = path.suffix.lower()
+        if suffix == ".pdf":
             return "\n".join(page.extract_text() or "" for page in PdfReader(path).pages)
-        if path.suffix.lower() in {".docx", ".doc"}:
-            if path.suffix.lower() == ".doc":
-                raise ValueError("Legacy .doc format is not supported; convert it to .docx")
+        if suffix == ".docx":
             return "\n".join(paragraph.text for paragraph in DocxDocument(path).paragraphs)
-        if path.suffix.lower() in {".xlsx", ".xls"}:
-            if path.suffix.lower() == ".xls":
-                raise ValueError("Legacy .xls format is not supported; convert it to .xlsx")
+        if suffix == ".xlsx":
             workbook = load_workbook(path, read_only=True, data_only=True)
             lines = []
             for sheet in workbook:
                 for row in sheet.iter_rows(values_only=True):
                     lines.append("\t".join("" if value is None else str(value) for value in row))
             return "\n".join(lines)
-        if path.suffix.lower() in {".txt", ".md", ".csv"}:
+        if suffix in {".txt", ".md", ".csv"}:
             return path.read_text(encoding="utf-8", errors="replace")
         raise ValueError(f"Unsupported document type: {path.suffix}")
 
@@ -65,7 +71,8 @@ class RAG:
             indexed += len(chunks)
         return indexed
 
-    def retrieve(self, query: str, top_k: int = 5) -> list[dict]:
+    def retrieve(self, query: str, top_k: int | None = None) -> list[dict]:
+        top_k = top_k or get_config().settings.rag.top_k
         result = self.collection.query(query_texts=[query], n_results=top_k)
         documents = result.get("documents", [[]])[0]
         metadatas = result.get("metadatas", [[]])[0]
