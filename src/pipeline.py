@@ -9,12 +9,16 @@ from typing import TypedDict
 
 from langgraph.graph import END, StateGraph
 
+from datetime import datetime, timezone
+
 from .audit import audit_event
 from .config import get_config
-from .database import database, sql_hash, validate_readonly_sql
+from .contracts import sha256_text
+from .db import get_gateway
 from .llm import get_llm, json_object
 from .models import BusinessRequirement, ExecutionPlan, ReportResult
-from .observability import Event, log_event, step
+from .observability import Event, ReportBoxError, current, log_event, step
+from .observability.errors import APPROVAL_HASH, APPROVAL_MISSING
 from .rag import rag
 
 
@@ -89,12 +93,13 @@ class ReportPipeline:
             sources=[(hit.get("metadata") or {}).get("source") for hit in hits],
         )
         context = "\n\n".join(evidence)
-        schema = database.schema()
+        schema = get_gateway().schema_text()
         return {"context": f"{context}\n\nDATABASE SCHEMA:\n{schema}"}
 
     @step("generate_sql", agent="sql_generator")
     def generate_sql(self, state: PipelineState) -> PipelineState:
         plan = state["plan"]
+        gateway = get_gateway()
         llm = get_llm("sql_generator")
         candidates: list[dict] = []
         sql_candidates: list[str] = []
@@ -102,26 +107,27 @@ class ReportPipeline:
             result = llm.run_prompt(
                 "legacy.sql_draft",
                 app_name=self.app_name,
-                dialect=database.dialect,
+                dialect=gateway.adapter_name,
                 plan=plan.__dict__,
                 context=state["context"],
                 candidate_index=index + 1,
             )
             sql = result.strip().removeprefix("```sql").removesuffix("```").strip()
             candidate: dict = {"candidate_id": f"candidate-{index + 1}", "sql": sql}
-            try:
-                validate_readonly_sql(sql)
+            validated = gateway.validate(sql)
+            candidate["validation"] = validated.result.model_dump()
+            if validated.passed:
                 candidate["pass"] = True
                 candidate["score"] = 100 - index * 10
                 candidate["pruning_reason"] = ""
                 sql_candidates.append(sql)
-            except ValueError as error:
+            else:
                 candidate["pass"] = False
                 candidate["score"] = 0
-                candidate["pruning_reason"] = str(error)
+                candidate["pruning_reason"] = "; ".join(validated.result.messages)
                 log_event(
-                    Event.TOT_CANDIDATE_PRUNED, str(error), outcome="warn",
-                    candidate_id=candidate["candidate_id"],
+                    Event.TOT_CANDIDATE_PRUNED, candidate["pruning_reason"], outcome="warn",
+                    error_code=validated.first_code, candidate_id=candidate["candidate_id"],
                 )
             candidates.append(candidate)
 
@@ -138,7 +144,7 @@ class ReportPipeline:
             request_title=state["requirement"].title,
             candidate_count=len(candidates),
             selected_candidate=selected["candidate_id"],
-            sql_hash=sql_hash(selected["sql"]),
+            sql_hash=sha256_text(selected["sql"]),
         )
         return {"candidates": candidates, "sql_candidates": sql_candidates, "sql": selected["sql"]}
 
@@ -182,7 +188,7 @@ class ReportPipeline:
         if not report.get("summary"):
             issues.append("report summary is missing")
         row_count = len(data)
-        if row_count > database.profile.preview_rows:
+        if row_count > get_config().database().preview_rows:
             issues.append("returned row count exceeds preview limit")
         return {
             "passed": not issues,
@@ -208,40 +214,39 @@ class ReportPipeline:
         )
 
     def approve_sql(self, result: ReportResult, actor: str = "requester") -> ReportResult:
-        validate_readonly_sql(result.sql)
-        result.sql_hash = sql_hash(result.sql)
+        validated = get_gateway().validate(result.sql)
+        result.validation = validated.result.model_dump()
+        if not validated.passed:
+            raise ReportBoxError(validated.first_code or "RB-SQL-001", "; ".join(validated.result.messages))
+        result.sql_hash = sha256_text(result.sql)
         result.sql_approved = True
         result.sql_approval_actor = actor
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+        result.sql_approval_ref = f"APR-{current()['request_id'] or 'adhoc'}-{actor}-{stamp}"
         audit_event(
-            Event.APPROVAL_SQL_GRANTED, actor=actor,
+            Event.APPROVAL_SQL_GRANTED, actor=actor, approval_ref=result.sql_approval_ref,
             request_title=result.requirement.title, sql_hash=result.sql_hash,
+            tables=validated.result.tables, pii_columns=validated.result.pii_columns,
         )
-        log_event(Event.APPROVAL_SQL_GRANTED, f"SQL approved by {actor}", sql_hash=result.sql_hash[:12])
+        log_event(Event.APPROVAL_SQL_GRANTED, f"SQL approved by {actor}", sql_hash=result.sql_hash[:12],
+                  approval_ref=result.sql_approval_ref)
         return self.execute_approved(result)
 
     @step("execute")
     def execute_approved(self, result: ReportResult) -> ReportResult:
-        if not result.sql_approved:
-            raise RuntimeError("SQL execution blocked: explicit SQL approval is required")
-        validate_readonly_sql(result.sql)
-        exact_hash = sql_hash(result.sql)
+        if not result.sql_approved or not result.sql_approval_ref:
+            raise ReportBoxError(APPROVAL_MISSING, "SQL execution blocked: explicit SQL approval is required")
+        exact_hash = sha256_text(result.sql)
         if exact_hash != result.sql_hash:
-            raise RuntimeError("SQL changed after approval; reapproval is required")
-        try:
-            result.data = database.execute(result.sql, limit=database.profile.preview_rows)
-        except Exception as error:
-            audit_event(
-                Event.DB_FAILED, outcome="fail",
-                request_title=result.requirement.title, sql_hash=exact_hash, error=str(error),
-            )
-            raise
-
-        audit_event(
-            Event.DB_EXECUTED,
-            request_title=result.requirement.title, sql_hash=exact_hash, row_count=len(result.data),
+            raise ReportBoxError(APPROVAL_HASH, "SQL changed after approval; reapproval is required")
+        # Executed by the MCP server, which re-checks approval, hash and validation.
+        query = get_gateway().execute(
+            sql=result.sql, sql_hash=result.sql_hash, approval_ref=result.sql_approval_ref,
+            max_rows=get_config().database().preview_rows,
         )
-        log_event(Event.DB_EXECUTED, f"{len(result.data)} rows", adapter=database.dialect,
-                  sql_hash=exact_hash[:12], row_count=len(result.data))
+        result.data = query.rows
+        result.execution_id = query.execution_id
+        result.truncated = query.truncated
 
         review_state: PipelineState = {
             "requirement": result.requirement,

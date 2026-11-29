@@ -1,0 +1,16 @@
+# Data policy for the Private Banking sample application.
+# Read by src/safety/policy.py; enforced by the SQL validator (before approval and again in the MCP server).
+# Bump `version` on every change; it is recorded on every validation result and audit event.
+
+version: pb-policy-1
+
+# Never allowed in a query (validation fails with RB-SQL-008). None for now.
+denied_columns: []
+
+# Allowed, but flagged on the validation result so reports can mask them (Phase 5).
+pii_columns:
+  - dim_customer.name
+  - dim_relationship_manager.name
+
+# Extra functions to block on top of the built-in PostgreSQL denylist.
+denied_functions: []

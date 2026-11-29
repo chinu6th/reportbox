@@ -59,6 +59,7 @@ workflow:
 verifier:
   numeric_tolerance: 0.005  # 0.5 %
 
-mcp:                        # used by the prototype src/mcp.py until Phase 2
-  url: null
-  command: null
+mcp:                        # ReportBox MCP database server (the only execution path in DEV/UAT)
+  transport: stdio
+  command: null             # null = [<this python>, -m, src.mcp_server.server]
+  call_timeout_s: 90

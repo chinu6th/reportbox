@@ -1,6 +1,7 @@
 from dataclasses import dataclass, field
-from hashlib import sha256
 from typing import Any
+
+from .contracts import sha256_text
 
 
 @dataclass
@@ -36,7 +37,11 @@ class ReportResult:
     verification: dict[str, Any] = field(default_factory=dict)
     context: str = ""
     final_approval_actor: str = ""
+    sql_approval_ref: str = ""
+    validation: dict[str, Any] = field(default_factory=dict)
+    execution_id: str = ""
+    truncated: bool = False
 
     def __post_init__(self) -> None:
-        if self.sql:
-            self.sql_hash = sha256(self.sql.encode("utf-8")).hexdigest()
+        if self.sql and not self.sql_hash:
+            self.sql_hash = sha256_text(self.sql)

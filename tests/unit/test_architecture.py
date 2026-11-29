@@ -14,8 +14,11 @@ SRC = ROOT / "src"
 MODEL_NAME = re.compile(r"(gpt-\d|gpt-4o|\bo\d-mini|claude-\d|claude-(opus|sonnet|haiku)|gemini-\d|text-embedding-|llama\d)", re.I)
 PROMPT_PHRASE = re.compile(r"\b(return only|return json|you are an? |respond with|as an ai)\b", re.I)
 MAX_WORDS = 25
+SQL_TEXT = re.compile(r"^\s*(SELECT|WITH)\s", re.I)  # adapter catalog queries are SQL, not prompts
 PROVIDER_SDK = re.compile(r"^\s*(from|import)\s+(langchain_openai|langchain_anthropic|langchain_google_genai|langchain_ollama|openai|anthropic)\b", re.M)
 ENV_ACCESS = re.compile(r"\bos\.(getenv|environ)\b")
+DB_DRIVER = re.compile(r"^\s*(from|import)\s+(psycopg|psycopg2|sqlalchemy|pyodbc|pymysql|oracledb|sqlite3|mysql)\b", re.M)
+MCP_SDK = re.compile(r"^\s*(from|import)\s+mcp\b", re.M)
 
 
 def _python_files() -> list[Path]:
@@ -56,7 +59,7 @@ def test_no_prompt_text_in_code():
         f"{_relative(path)}:{line}: {text[:60]!r}"
         for path in _python_files()
         for line, text in _string_constants(path)
-        if PROMPT_PHRASE.search(text) or len(text.split()) >= MAX_WORDS
+        if PROMPT_PHRASE.search(text) or (len(text.split()) >= MAX_WORDS and not SQL_TEXT.match(text))
     ]
     assert hits == [], "Prompt text belongs in prompts/<set>/*.yaml:\n" + "\n".join(hits)
 
@@ -77,3 +80,23 @@ def test_provider_sdks_only_in_llm_package():
         if PROVIDER_SDK.search(path.read_text(encoding="utf-8")) and (SRC / "llm") not in path.parents
     ]
     assert hits == [], "LLM provider SDKs may only be imported in src/llm:\n" + "\n".join(hits)
+
+
+def test_database_drivers_only_in_adapters():
+    hits = [
+        _relative(path)
+        for path in _python_files()
+        if DB_DRIVER.search(path.read_text(encoding="utf-8")) and (SRC / "db" / "adapters") not in path.parents
+    ]
+    assert hits == [], "Database drivers may only be imported in src/db/adapters (P2):\n" + "\n".join(hits)
+
+
+def test_mcp_sdk_only_at_the_boundary():
+    allowed = {SRC / "db" / "mcp_client.py"}
+    hits = [
+        _relative(path)
+        for path in _python_files()
+        if MCP_SDK.search(path.read_text(encoding="utf-8"))
+        and path not in allowed and (SRC / "mcp_server") not in path.parents
+    ]
+    assert hits == [], "The MCP SDK belongs in src/mcp_server and src/db/mcp_client.py:\n" + "\n".join(hits)

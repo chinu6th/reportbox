@@ -36,3 +36,35 @@ Format: `RB-<AREA>-<NNN>`. Areas are added as phases are built: `INTAKE` (Phase 
 | Code | Meaning | What to do |
 |---|---|---|
 | RB-SYS-001 | Unexpected internal error (an exception without a ReportBox code) | See the `exception` field in the request log; report a defect |
+
+## SQL validation
+
+Returned by the deterministic validator (`src/safety/sql_validator.py`). The validator runs before human approval and again inside the MCP server, immediately before execution.
+
+| Code | Meaning | What to do |
+|---|---|---|
+| RB-SQL-001 | SQL is empty or cannot be parsed in the database's dialect | Regenerate or correct the SQL |
+| RB-SQL-002 | More than one statement | Submit exactly one query |
+| RB-SQL-003 | The statement is not a read-only query (e.g. `COPY`, `SET`, `CALL`, `EXPLAIN`, `VACUUM`, `BEGIN`) | Only `SELECT` / `WITH … SELECT` is allowed |
+| RB-SQL-004 | A forbidden construct is present (`INSERT`/`UPDATE`/`DELETE`/DDL anywhere, `SELECT INTO`, `FOR UPDATE`, positional parameters) | Remove it |
+| RB-SQL-005 | A forbidden function is used (e.g. `pg_sleep`, `dblink`, `pg_read_file`, `nextval`, `set_config`) | Remove the function |
+| RB-SQL-006 | A table is unknown, ambiguous, or outside the allowlisted schemas (e.g. `pgagent`, `pg_catalog`) | Use only tables of the allowlisted schemas |
+| RB-SQL-007 | A column is unknown or ambiguous | Use existing columns; qualify ambiguous ones with a table alias |
+| RB-SQL-008 | A column is blocked by the application's data policy (`policy.yaml`) | Remove it or ask the data owner for a policy change |
+
+## Approval
+
+| Code | Meaning | What to do |
+|---|---|---|
+| RB-APPROVAL-001 | Execution was requested without an approval reference | Approve the SQL first |
+| RB-APPROVAL-002 | The SQL text no longer matches the hash that was approved | Review and approve the changed SQL again |
+
+## Database
+
+| Code | Meaning | What to do |
+|---|---|---|
+| RB-DB-001 | Cannot connect (host, port, database, user or password wrong; server down) | Check the database profile and the password variable |
+| RB-DB-002 | The query hit `statement_timeout` or was cancelled | Narrow the query, or raise `statement_timeout_ms` in the profile |
+| RB-DB-003 | The database rejected or failed the query (permission denied, read-only transaction, SQL error) | Read the database message and SQLSTATE in the log entry |
+| RB-DB-004 | The MCP database server could not be started or failed during a call | Check the MCP server command and its stderr / log entries |
+| RB-DB-005 | `:name` parameters are missing or unexpected | Pass exactly the parameters the SQL uses |

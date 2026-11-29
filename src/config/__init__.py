@@ -1,5 +1,14 @@
 """Typed, validated ReportBox configuration (P1, P2, P7)."""
-from .loader import ROOT, apply_tracing_env, config_dir, get_config, load_config, reset_config, secret_status
+from .loader import (
+    ROOT,
+    apply_tracing_env,
+    child_process_env,
+    config_dir,
+    get_config,
+    load_config,
+    reset_config,
+    secret_status,
+)
 from .schemas import (
     AppProfile,
     DatabaseProfile,
@@ -12,6 +21,6 @@ from .schemas import (
 
 __all__ = [
     "ROOT", "AppProfile", "DatabaseProfile", "LLMConfig", "LLMProfile", "ProviderConfig",
-    "ReportBoxConfig", "Settings", "apply_tracing_env", "config_dir", "get_config",
+    "ReportBoxConfig", "Settings", "apply_tracing_env", "child_process_env", "config_dir", "get_config",
     "load_config", "reset_config", "secret_status",
 ]

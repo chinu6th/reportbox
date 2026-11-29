@@ -102,6 +102,8 @@ class ForeignKey(Contract):
     column: str
     ref_table: str
     ref_column: str
+    schema_name: str = ""
+    ref_schema: str = ""
 
 
 class SQLContext(Contract):
@@ -149,11 +151,15 @@ class SQLCandidate(Contract):
 class ValidationResult(Contract):
     passed: bool
     reason_codes: list[str] = Field(default_factory=list)
+    messages: list[str] = Field(default_factory=list)
     tables: list[str] = Field(default_factory=list)
     columns: list[str] = Field(default_factory=list)
+    pii_columns: list[str] = Field(default_factory=list)
+    parameters: list[str] = Field(default_factory=list)
     sql_hash: str
     dialect: str
     policy_version: str
+    catalog_hash: str = ""
 
 
 class Approval(Contract):

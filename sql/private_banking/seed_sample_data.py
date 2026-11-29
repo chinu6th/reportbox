@@ -14,7 +14,7 @@ Usage (from the project root):
     python sql/private_banking/seed_sample_data.py --dry-run
     python sql/private_banking/seed_sample_data.py
     python sql/private_banking/seed_sample_data.py --remove
-Connection settings come from the active application's database profile
+Connection settings come from the pb_postgres_admin profile
 (config/databases.yaml); the password from the variable named in password_env.
 """
 from __future__ import annotations
@@ -36,6 +36,7 @@ from src.config import get_config  # noqa: E402
 SEED = 20261129
 ID_START = 1001
 PORTFOLIO_ID_START = 100001
+PROFILE = "pb_postgres_admin"  # sample data needs a write-capable login; never the app profile
 MONTHS = [(2023 + (i // 12), (i % 12) + 1) for i in range(24)]
 
 FIRST = ["Aarav", "Wei", "Sofia", "James", "Priya", "Lukas", "Mei", "Omar", "Elena", "Daniel",
@@ -160,7 +161,7 @@ DIM_ORDER = ["dim_customer", "dim_account", "dim_product", "dim_date", "dim_rela
 
 
 def connect() -> psycopg.Connection:
-    profile = get_config().database()
+    profile = get_config().databases[PROFILE]
     if profile.adapter != "postgresql":
         raise SystemExit(f"This script supports PostgreSQL only (profile adapter: {profile.adapter})")
     return psycopg.connect(

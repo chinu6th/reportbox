@@ -128,8 +128,9 @@ class VerifierConfig(_Strict):
 
 
 class McpConfig(_Strict):
-    url: str | None = None
-    command: str | None = None
+    transport: Literal["stdio"] = "stdio"
+    command: list[str] | None = None   # default: [<python>, -m, src.mcp_server.server]
+    call_timeout_s: float = Field(90, gt=0)
 
 
 class Settings(_Strict):

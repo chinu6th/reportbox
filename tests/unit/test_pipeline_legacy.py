@@ -1,6 +1,32 @@
-from src.models import BusinessRequirement, ExecutionPlan
-from src.database import validate_readonly_sql
-from src.database import Database
+"""Prototype pipeline (replaced in Phases 4-5): models, approval guards, export guards."""
+from pathlib import Path
+
+import pytest
+
+from src.contracts import sha256_text
+from src.db import set_gateway
+from src.db.adapters import register_adapter
+from src.db.gateway import DatabaseGateway
+from src.db.service import ReadQueryService
+from src.models import BusinessRequirement, ExecutionPlan, ReportResult
+from src.observability import ReportBoxError
+from src.safety import Policy
+from tests.fakes import FakeAdapter, LocalClient
+
+
+@pytest.fixture
+def fake_gateway():
+    register_adapter("fake", FakeAdapter)
+    adapter = FakeAdapter()
+    service = ReadQueryService(adapter, adapter.profile, Policy())
+    set_gateway(DatabaseGateway(LocalClient(service), adapter.profile, Policy()))
+    yield adapter
+    set_gateway(None)
+
+
+def _result(sql: str, **kwargs) -> ReportResult:
+    return ReportResult(requirement=BusinessRequirement("Sales", "Monthly sales"),
+                        plan=ExecutionPlan(objective="Sales"), sql=sql, **kwargs)
 
 
 def test_requirement_model():
@@ -9,60 +35,11 @@ def test_requirement_model():
 
 
 def test_execution_plan_defaults():
-    plan = ExecutionPlan(objective="Sales")
-    assert plan.chart_type == "table"
+    assert ExecutionPlan(objective="Sales").chart_type == "table"
 
 
-def test_readonly_sql_accepts_select():
-    validate_readonly_sql("SELECT * FROM sales")
-
-
-def test_readonly_sql_rejects_insert():
-    try:
-        validate_readonly_sql("INSERT INTO sales VALUES (1)")
-        assert False, "write SQL should be rejected"
-    except ValueError:
-        assert True
-
-
-def test_postgres_url_built_from_database_profile(monkeypatch):
-    from src.config import DatabaseProfile
-
-    monkeypatch.setenv("RB_TEST_DB_PASSWORD", "p@ss")
-    profile = DatabaseProfile(
-        adapter="postgresql", host="db.local", port=5433, database="sales",
-        user="reader", password_env="RB_TEST_DB_PASSWORD",
-    )
-    assert Database(profile).build_url() == "postgresql+psycopg://reader:p%40ss@db.local:5433/sales"
-
-
-def test_unavailable_adapter_is_rejected_with_code():
-    import pytest
-
-    from src.config import DatabaseProfile
-    from src.observability import ReportBoxError
-
-    with pytest.raises(ReportBoxError) as error:
-        Database(DatabaseProfile(adapter="mysql", host="h", port=3306, database="d")).build_url()
-    assert error.value.code == "RB-CFG-003"
-
-
-def test_sql_hash_changes_when_sql_changes():
-    from src.database import sql_hash
-
-    first = sql_hash("SELECT * FROM sales")
-    second = sql_hash("SELECT customer_name FROM sales")
-    assert first != second
-
-
-def test_readonly_sql_rejects_comments():
-    from src.database import validate_readonly_sql
-
-    try:
-        validate_readonly_sql("SELECT * FROM sales -- unsafe")
-        assert False
-    except ValueError:
-        assert True
+def test_report_result_hash_matches_contract_hash():
+    assert _result("SELECT 1 ").sql_hash == sha256_text("SELECT 1")
 
 
 def test_report_verification_requires_data_and_summary():
@@ -73,34 +50,34 @@ def test_report_verification_requires_data_and_summary():
     assert not empty["passed"]
 
 
-def test_exact_sql_approval_hash():
-    from src.database import sql_hash
-    from src.models import BusinessRequirement, ExecutionPlan, ReportResult
+def test_approve_sql_rejects_invalid_sql(fake_gateway):
+    from src.pipeline import ReportPipeline
 
-    sql = "SELECT * FROM sales"
-    result = ReportResult(
-        requirement=BusinessRequirement("Sales", "Monthly sales"),
-        plan=ExecutionPlan(objective="Sales"),
-        sql=sql,
-    )
-    result.sql_hash = sql_hash(sql)
-    assert result.sql_hash == sql_hash(sql)
+    with pytest.raises(ReportBoxError) as error:
+        ReportPipeline().approve_sql(_result("DROP TABLE dim_customer"))
+    assert error.value.code == "RB-SQL-003"
+    assert fake_gateway.calls == []
+
+
+def test_execute_requires_approval_and_unchanged_sql(fake_gateway):
+    from src.pipeline import ReportPipeline
+
+    pipeline = ReportPipeline()
+    with pytest.raises(ReportBoxError) as error:
+        pipeline.execute_approved(_result("SELECT segment FROM dim_customer"))
+    assert error.value.code == "RB-APPROVAL-001"
+
+    tampered = _result("SELECT segment FROM dim_customer", sql_approved=True, sql_approval_ref="APR-1")
+    tampered.sql = "SELECT name FROM dim_customer"
+    with pytest.raises(ReportBoxError) as error:
+        pipeline.execute_approved(tampered)
+    assert error.value.code == "RB-APPROVAL-002"
+    assert fake_gateway.calls == []
 
 
 def test_export_requires_final_approval():
-    from pathlib import Path
-    from src.models import BusinessRequirement, ExecutionPlan, ReportResult
     from src.report import export_csv
 
-    result = ReportResult(
-        requirement=BusinessRequirement("Sales", "Monthly sales"),
-        plan=ExecutionPlan(objective="Sales"),
-        sql="SELECT * FROM sales",
-        sql_approved=True,
-        verification={"passed": True},
-    )
-    try:
+    result = _result("SELECT 1", sql_approved=True, verification={"passed": True})
+    with pytest.raises(RuntimeError):
         export_csv(result, Path("exports/test"))
-        assert False
-    except RuntimeError:
-        assert True

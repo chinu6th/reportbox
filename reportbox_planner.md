@@ -11,6 +11,7 @@
 > **How to use this file:** work through the phases in order. Each phase has tasks (checkboxes), the files it touches, and an **exit gate**. A phase is done only when its gate passes and the work is committed. Tick the boxes as you go, so this file always shows where the project stands.
 
 **Change log**
+- v0.6: **Phase 2 done.** PostgreSQL adapter, sqlglot validator, data policy, guarded query service, MCP server and client, and gateway are built. The app now runs as the read-only `reportbox_reader` login. SQLAlchemy and httpx are no longer dependencies.
 - v0.5: **Phase 1 done**, and sample data was added to `public` (decision 8b): 63 customers and 2,451 fact rows over 24 month-ends. §13 scenarios are rewritten for this data. The agent prompt inventory is written alongside each agent (Phases 4–5); Phase 1 moved the prototype's prompts into `prompts/default/legacy.*`.
 - v0.4: **Phase 0 done.** The data is in database `postgres`, schema `public` (not `reportbox`), and each table has 3 rows (`docs/db_profile.md`). §13 scenarios are rewritten for the real data, and a data-volume decision is added to §16. The `.env.template` clean-up moves to Phase 1, where `config/` is created.
 - v0.3: **PostgreSQL is the only database for now**, using the owner's existing PostgreSQL database and its data. The adapter design stays (P2), but SQLite is removed from core scope; other adapters are future work.
@@ -472,17 +473,19 @@ Sizes: **S** ≈ less than 1 day, **M** ≈ 1–2 days, **L** ≈ 3+ days. No da
 
 **Exit gate:** ✅ 65 tests pass (63 offline + 2 `db`). Unit tests prove: per-agent override works; app and env overrides win; disabled LLM raises; retries are logged; missing prompt variable raises; app prompt override wins; every log line has the core keys and `request_id`; config errors name the file and key. `tests/unit/test_architecture.py` enforces no model names or prompt text in `src/`, environment read only in `src/config`, provider SDKs only in `src/llm`. *Not yet run:* a live call to a real LLM provider (all LLM tests use fakes).
 
-### Phase 2 — Database adapter (PostgreSQL), MCP server (L)
-- [ ] `src/db/adapters/base.py` (Protocol, `Capabilities`, `Catalog`), registry, and a `FakeAdapter` used only by offline unit tests
-- [ ] `src/db/adapters/postgresql.py` against the existing database (`postgres`, schema `public`; `pgagent` schema excluded)
-- [ ] `sql/private_banking/schema_snapshot.sql`: DDL captured from the existing database for documentation (not run by the app; the existing data is never altered)
-- [ ] `sql/private_banking/reader_role.sql`: create `reportbox_reader` (CONNECT, USAGE, SELECT only, `default_transaction_read_only=on`). **The owner runs this script once as `postgres`**; the app then connects only as `reportbox_reader`
-- [ ] `src/safety/sql_validator.py` (sqlglot, dialect from adapter) + `policy.py`; delete regex validator
-- [ ] `src/mcp_server/server.py` (FastMCP, stdio) wrapping the configured adapter: `get_database_capabilities`, `list_schema_objects`, `explain_query`, `execute_read_query(request_id, sql, sql_hash, approval_ref, params)`; it re-validates and re-checks the hash itself
-- [ ] `src/db/mcp_client.py` (official client session) and `catalog.py`; delete old `mcp.py`, `database.py`
-- [ ] `docs/adapter_matrix.md`
+### Phase 2 — Database adapter (PostgreSQL), MCP server (L) — ✅ DONE 2026-11-29
+- [x] `src/db/adapters/base.py` (`DatabaseAdapter` ABC, `Capabilities`, `Catalog` with hash/describe/sqlglot mapping, `PlanInfo`); lazy registry in `adapters/__init__.py`; `FakeAdapter` in `tests/fakes.py` for offline tests
+- [x] `src/db/adapters/postgresql.py` (psycopg 3): read-only role + session option + `READ ONLY` transaction; per-transaction `statement_timeout`; `:name` parameter binding; catalog via information_schema + pg_catalog (keys); `EXPLAIN (FORMAT JSON)`; cancel
+- [x] `sql/private_banking/schema_snapshot.sql`: DDL of the existing database (documentation only)
+- [x] `sql/private_banking/setup_reader_role.py` (replaces the planned `.sql`; idempotent, `--print-sql` to review): `reportbox_reader` created **by Claude with owner approval**; password generated and stored in `.env` as `PB_READER_PASSWORD`. The app profile `pb_postgres` now uses it; `pb_postgres_admin` exists only for setup scripts
+- [x] `src/safety/sql_validator.py` (sqlglot AST: 1 statement, query root, forbidden nodes anywhere, function denylist, schema/table allowlist, column resolution, policy; AST row cap; schema-qualifies tables; strips comments) + `policy.py` reading `knowledge/private_banking/policy.yaml`; regex validator deleted
+- [x] `src/db/service.py`: guarded execution (approval ref → hash → revalidation → params → adapter), JSON-native rows, logs and audit
+- [x] `src/mcp_server/server.py` (FastMCP, stdio): `get_database_capabilities`, `list_schema_objects`, `explain_query`, `execute_read_query`; structured `{ok, error_code, message}` errors
+- [x] `src/db/mcp_client.py` (official MCP client; one persistent server session in a background thread) and `src/db/gateway.py` (catalog + execution via MCP; local pre-approval validation); old `mcp.py` and `database.py` deleted; prototype pipeline uses the gateway
+- [x] `docs/adapter_matrix.md`; error codes `RB-SQL-001…008`, `RB-APPROVAL-001/002`, `RB-DB-001…005`
+- [x] Architecture rules: database drivers only in `src/db/adapters`; MCP SDK only in `src/mcp_server` and `src/db/mcp_client.py`
 
-**Exit gate:** integration tests against the existing PostgreSQL database: valid SELECT returns real rows; DDL/DML/multi-statement/denylisted function/unknown column/hash mismatch/no approval are rejected before reaching the DB; row cap and 30 s timeout enforced; `reportbox_reader` cannot write even if the validator were bypassed. The adapter contract suite is written generically so a future adapter can reuse it.
+**Exit gate:** ✅ 125 tests pass (111 offline + 14 `db`). Against the real database as `reportbox_reader`: valid SELECT returns real rows; DDL/DML/multi-statement/denylisted function/unknown column/hash mismatch/no approval are rejected before reaching the DB; row cap with truncation flag and the timeout are enforced; INSERT/UPDATE/CREATE and `pgagent`/`pg_authid` access fail **even when the validator is bypassed**; a full round trip through the MCP server process works and is logged under the request id. `tests/integration/test_postgres_adapter.py` is the template contract suite for future adapters.
 
 ### Phase 3 — Intake and offline RAG (M)
 - [ ] `src/intake/extract.py`: `.docx/.pdf/.txt/.md`, size/char limits from config, extension+MIME check, reject empty/encrypted/scanned PDFs, sha256, warnings
@@ -610,7 +613,7 @@ Data: 63 customers, 24 month-end snapshots (2023-01-31 … 2024-12-31) plus the 
 ## 16. Decisions for the owner (please confirm or change during review)
 
 1. ~~Second database adapter~~ **Decided (v0.3):** PostgreSQL only for now, using the existing `postgres` database, schema `public`. Other adapters are future work.
-2. **Read-only user:** the app connects as a new `reportbox_reader` role (script provided in Phase 2, run once by you as `postgres`), never as `postgres`. *Recommended.*
+2. ~~Read-only user~~ **Decided and done (v0.6):** the app connects as `reportbox_reader`, created by `sql/private_banking/setup_reader_role.py` with your approval; the password is in `.env` as `PB_READER_PASSWORD`.
 3. **Scope cut:** metadata registry lifecycle and multi-role promotion stay as stretch. *Recommended.*
 4. **Memory:** short-term (per request) only in core; long-term mappings as stretch.
 5. **UAT LLM usage:** DEV = LLM authoring; UAT = LLM-assisted review of new reports *and* a no-LLM test run of frozen definitions; PROD = no LLM.

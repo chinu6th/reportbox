@@ -3,15 +3,24 @@
 # Passwords are referenced by environment-variable name (password_env), never stored here.
 # Available adapters in this build: postgresql
 
-pb_postgres:
+pb_postgres:                 # used by the application (through the MCP server)
   adapter: postgresql
   host: localhost
   port: 5432
   database: postgres
-  user: postgres             # Phase 2 switches the app to the read-only reportbox_reader role
-  password_env: DB_PASSWORD
+  user: reportbox_reader     # read-only login: CONNECT + USAGE on public + SELECT on 6 tables
+  password_env: PB_READER_PASSWORD
   schemas: [public]          # allowlist; the pgagent schema in this database is excluded
   max_rows: 5000
   preview_rows: 500
   statement_timeout_ms: 30000
   lock_timeout_ms: 5000
+
+pb_postgres_admin:           # setup scripts only (role setup, sample data); NEVER used by the app
+  adapter: postgresql
+  host: localhost
+  port: 5432
+  database: postgres
+  user: postgres
+  password_env: DB_PASSWORD
+  schemas: [public]

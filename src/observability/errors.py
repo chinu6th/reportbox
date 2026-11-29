@@ -53,6 +53,27 @@ PROMPT_NOT_FOUND = register("RB-PROMPT-001", "Prompt template not found", "Add t
 PROMPT_VARIABLE_MISSING = register("RB-PROMPT-002", "Prompt variable missing", "Pass every variable the prompt declares.")
 PROMPT_INVALID = register("RB-PROMPT-003", "Prompt file is invalid", "Fix the prompt file named in the message.")
 
+# --- SQL validation ----------------------------------------------------------
+SQL_PARSE = register("RB-SQL-001", "SQL is empty or cannot be parsed", "Regenerate or correct the SQL.")
+SQL_MULTIPLE = register("RB-SQL-002", "More than one SQL statement", "Submit exactly one SELECT statement.")
+SQL_NOT_SELECT = register("RB-SQL-003", "Statement is not a read-only query", "Only SELECT or WITH ... SELECT is allowed.")
+SQL_FORBIDDEN = register("RB-SQL-004", "Forbidden SQL construct", "Remove the write, DDL, INTO, locking or session clause.")
+SQL_FUNCTION = register("RB-SQL-005", "Forbidden database function", "Remove the function named in the message.")
+SQL_TABLE = register("RB-SQL-006", "Table is unknown or not allowed", "Use only tables of the allowlisted schemas.")
+SQL_COLUMN = register("RB-SQL-007", "Column is unknown or ambiguous", "Use existing columns and qualify ambiguous ones.")
+SQL_POLICY = register("RB-SQL-008", "Column is blocked by the data policy", "Remove the column or request a policy change.")
+
+# --- Approval ----------------------------------------------------------------
+APPROVAL_MISSING = register("RB-APPROVAL-001", "Execution requested without SQL approval", "Approve the SQL before executing it.")
+APPROVAL_HASH = register("RB-APPROVAL-002", "SQL changed after approval", "Review and approve the changed SQL again.")
+
+# --- Database ----------------------------------------------------------------
+DB_CONNECT = register("RB-DB-001", "Cannot connect to the database", "Check host, port, database, user and password.")
+DB_TIMEOUT = register("RB-DB-002", "Query timed out or was cancelled", "Narrow the query or raise statement_timeout_ms.")
+DB_QUERY = register("RB-DB-003", "Database rejected or failed the query", "Read the database message in the log entry.")
+DB_MCP = register("RB-DB-004", "MCP database server unavailable or failed", "Check the MCP server log and its startup command.")
+DB_PARAMS = register("RB-DB-005", "Query parameters missing or unexpected", "Pass exactly the :name parameters the SQL uses.")
+
 # --- System ------------------------------------------------------------------
 SYS_UNEXPECTED = register("RB-SYS-001", "Unexpected internal error", "See the exception in the request log; report a defect.")
 

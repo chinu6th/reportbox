@@ -143,6 +143,11 @@ def apply_tracing_env(config: ReportBoxConfig) -> None:
         os.environ["LANGCHAIN_PROJECT"] = tracing.project
 
 
+def child_process_env() -> dict[str, str]:
+    """Environment for child processes we start (e.g. the MCP server), incl. RB__ overrides."""
+    return dict(os.environ)
+
+
 def secret_status(config: ReportBoxConfig) -> dict[str, bool]:
     """Which referenced secret variables are set (values are never returned)."""
     names = {p.api_key_env for p in config.llm.providers.values() if p.api_key_env}
