@@ -11,6 +11,7 @@
 > **How to use this file:** work through the phases in order. Each phase has tasks (checkboxes), the files it touches, and an **exit gate**. A phase is done only when its gate passes and the work is committed. Tick the boxes as you go, so this file always shows where the project stands.
 
 **Change log**
+- v0.11: **Phase 7 done.** A new studio UI is built around the workflow, with Studio, Case log and Admin pages, plus `src.tools.case_report`. The prototype (app, pipeline, models, report module, legacy prompts and the `report_reviewer` agent) is removed. Scenario 1 passes end to end through the UI with the real LLM. 243 offline tests and 36 db/live tests pass.
 - v0.10: **Phase 6 done.** Freezing turns a delivered, approved report into an immutable, parameterized definition, and only after proving it reproduces the approved data. The PROD runtime, CLI and Streamlit catalog app run frozen reports with no LLM code reachable. Scenario 11 passes with `ENVIRONMENT=prod`, the LLM disabled and no API key. 246 offline tests and 35 db/live tests pass.
 - v0.9: **Phase 5 done.** Agent C (visualizer) and Agent D (deterministic verifier) are built, along with report approval, the delivery gate and PDF/CSV/XLSX exports. Result columns derived from PII are now masked before any report step (policy `pb-policy-3`). Live runs exposed wrong segment counts, number words escaping the checks, and tables chosen for rankings and trends. All were fixed deterministically. 229 offline tests and 33 db/live tests pass.
 - v0.8: **Phase 4 done.** Agents A and B, the Tree-of-Thought subgraph, and the LangGraph workflow with clarification, approval and escalation pauses are built, plus a CLI runner. Live tests exposed balance-aggregation errors, which led to the new deterministic gate `RB-SQL-009` (policy `pb-policy-2`) and stronger prompts. All 7 live scenarios pass.
@@ -580,12 +581,25 @@ Sizes: **S** ≈ less than 1 day, **M** ≈ 1–2 days, **L** ≈ 3+ days. No da
 - The PROD app runs the same report through Streamlit's AppTest.
 - A live check (real LLM authoring, the freeze CLI, the prod CLI and rollback) also passed.
 
-### Phase 7 — UI (DEV/UAT studio) (M)
-- [ ] `ui/app.py` around the graph thread: app selector → request (prompt or BRD → extracted text → confirm) → clarifications → evidence panel → SQL review (best + alternates, scores, prune reasons; approve/reject/edit) → results preview → report review (chart, narrative, verification checklist) → approve → downloads → "Saved as report X v1"
-- [ ] **Case log** tab: timeline for current or any past `request_id` (same as `case_report`) (P5)
-- [ ] **Admin** tab (read-only): effective config (masked), active index version/sources/counts, adapter capabilities, prompt versions
+### Phase 7 — UI (DEV/UAT studio) (M) — ✅ DONE 2026-11-29
+- [x] `streamlit run src/ui/app.py`: top navigation over three pages (`src/ui/app_pages/`); one cached `ReportWorkflow` per application.
+  - **Sidebar:** application selector (`set_active_app` switches the whole process and drops the old gateway, MCP server, retriever and prompts) and the reviewer's name, which is recorded on every approval.
+  - **Studio:**
+    - Starts from a prompt or a BRD. A BRD goes through intake, and you check and edit the extracted text before starting.
+    - Clarification questions and escalation (rephrase or close).
+    - SQL review: the requirement summary, the evidence panel (sources, scores, index version, conflicts), the proposed SQL with its scores, tables, assumptions and PII-masking notice, and the Tree-of-Thought candidates with prune reasons and alternatives. Decisions: approve, choose an alternative, edit, reject with a comment, or cancel.
+    - Report review: title, summary, insights, chart, the verification checklist and a results preview. Decisions: approve, revise the report, "the data is wrong" (back to SQL), or cancel.
+    - After delivery: PDF/CSV/XLSX downloads and **Save as a catalog report**. The literals in the SQL are offered as parameters, then the freeze runs and shows "Saved as report X v1".
+- [x] **Case log** page and `python -m src.tools.case_report <request_id> [--out] [--list]`: built from the request log and audit. Shows status, elapsed time, tokens, prompt, model and index versions, the step timeline with durations, evidence, SQL candidates (scores and prune reasons), validation, approvals, execution, verification, delivery and freeze, LLM calls and errors. Downloadable as Markdown. Freezes are logged under their source request id.
+- [x] **Admin** page (read-only):
+  - **Configuration:** the resolved LLM per agent, secret status (values never shown) and the full effective config.
+  - **Knowledge index:** active version, chunks, sources, files changed since the build, and all versions.
+  - **Database:** adapter profile and live capabilities through MCP.
+  - **Prompts:** versions and hashes.
+  - **Report catalog.**
+- [x] Prototype removed: `src/app.py`, `pipeline.py`, `models.py`, `report.py`, the `legacy.*` prompts and the `report_reviewer` agent.
 
-**Exit gate:** scenario 1 end-to-end through the UI with both approvals; its case log shows every step with durations and versions.
+**Exit gate:** ✅ `tests/e2e/test_phase7_studio.py` (live) runs scenario 1 through the studio with both approvals and checks the case log. It shows `delivered`, all 9 workflow steps with durations, and the prompt, model and index versions. Offline AppTest tests cover the same flow plus saving to the catalog, clarification and refusal, and every Admin section. The real Streamlit server was started and every page and Admin section loaded through the agent API with a clean console.
 
 ### Phase 8 — Evaluation and hardening (M)
 - [ ] `eval/benchmark.yaml`: §13 scenarios plus ~10 extra questions, each with a hand-checked gold SQL; gold result sets are computed by running the gold SQL on the existing PostgreSQL data at eval time (so data changes don't break the benchmark)

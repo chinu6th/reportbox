@@ -59,7 +59,8 @@ def test_no_prompt_text_in_code():
         f"{_relative(path)}:{line}: {text[:60]!r}"
         for path in _python_files()
         for line, text in _string_constants(path)
-        if PROMPT_PHRASE.search(text) or (len(text.split()) >= MAX_WORDS and not SQL_TEXT.match(text))
+        if PROMPT_PHRASE.search(text) or (len(text.split()) >= MAX_WORDS and not SQL_TEXT.match(text)
+                                          and (SRC / "ui") not in path.parents)  # UI copy is for people, not LLMs
     ]
     assert hits == [], "Prompt text belongs in prompts/<set>/*.yaml:\n" + "\n".join(hits)
 

@@ -52,14 +52,14 @@ def test_run_prompt_logs_prompt_model_and_tokens(fake_llm_config, log_lines):
     setup_logging()
     FAKE_LLM["model"] = FlakyModel(0, "plain answer")
     with request_context("RB-TEST-LLM"):
-        text = get_llm("interpreter").run_prompt("legacy.plan", app_name="Demo", title="T", description="D")
+        text = get_llm("interpreter").run_prompt("sql_judge.score", requirement={}, context="C", candidates=[])
     assert text == "plain answer"
     line = next(line for line in log_lines() if line["event"] == "llm.call.completed")
     assert line["request_id"] == "RB-TEST-LLM"
     assert line["agent"] == "interpreter"
     assert line["model"] == "fake-model"
-    assert line["prompt_id"] == "legacy.plan"
-    assert line["prompt_version"] == "0.1.0"
+    assert line["prompt_id"] == "sql_judge.score"
+    assert line["prompt_version"] == "1.1.0"
     assert line["tokens_in"] == 11 and line["tokens_out"] == 7
     assert "prompt_user" not in line  # prompt bodies are off by default
 

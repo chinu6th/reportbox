@@ -41,6 +41,9 @@ class DatabaseGateway:
     def catalog(self) -> Catalog:
         return self.client.catalog()
 
+    def capabilities(self) -> dict[str, Any]:
+        return self.client.capabilities()
+
     def schema_text(self) -> str:
         return self.catalog().describe()
 

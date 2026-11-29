@@ -135,6 +135,20 @@ def reset_config() -> None:
     get_config.cache_clear()
 
 
+def list_apps() -> list[str]:
+    """Application profiles available in config/apps/."""
+    return sorted(p.stem for p in (config_dir() / "apps").glob("*.yaml"))
+
+
+def set_active_app(app_id: str) -> ReportBoxConfig:
+    """Switch this process (and child processes it starts, e.g. the MCP server) to another application.
+    Callers must also drop objects built for the previous app (gateway, MCP client, retriever, prompts)."""
+    config = load_config(app_id)  # validates before switching
+    os.environ["RB__SETTINGS__ACTIVE_APP"] = app_id
+    reset_config()
+    return config
+
+
 def apply_tracing_env(config: ReportBoxConfig) -> None:
     """Expose LangSmith tracing settings to LangChain, which reads them from the environment."""
     tracing = config.settings.tracing

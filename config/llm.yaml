@@ -36,7 +36,6 @@ agents:
     temperature: 0.4
   sql_judge: {}                      # ToT semantic scoring
   visualizer: {}                     # Agent C (chart + narrative; Agent D verifier uses no LLM)
-  report_reviewer: {}                # prototype pipeline only; removed when Agent D replaces it
 
 embeddings:                          # changing this requires an offline index rebuild
   provider: openai

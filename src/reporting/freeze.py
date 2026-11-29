@@ -20,7 +20,7 @@ import sqlglot
 from sqlglot import exp
 
 from ..contracts import Approval, ParameterSpec, ReportDefinition, ReportSpec, SortSpec, report_hash, sha256_text
-from ..observability import Event, ReportBoxError, log_event
+from ..observability import Event, ReportBoxError, log_event, request_context
 from ..observability.errors import FREEZE_NOT_ELIGIBLE, FREEZE_NOT_EQUIVALENT, FREEZE_PARAMETER
 from .catalog import next_version, write_definition
 from .dataset import mask_rows, pick_label_column, profile
@@ -99,6 +99,16 @@ def freeze_report(manifest: dict, *, report_id: str, parameters: list[ParameterS
                   reports_dir: Path, actor: str, description: str = "", narrative_template: str | None = None,
                   activate: bool = True, masking: str = "pseudonym", title: str | None = None
                   ) -> tuple[ReportDefinition, Path]:
+    """Logged under the source request id, so the freeze appears in that request's case log."""
+    with request_context(manifest["request_id"], manifest.get("app_id")):
+        return _freeze(manifest, report_id=report_id, parameters=parameters, gateway=gateway,
+                       reports_dir=reports_dir, actor=actor, description=description,
+                       narrative_template=narrative_template, activate=activate, masking=masking, title=title)
+
+
+def _freeze(manifest: dict, *, report_id: str, parameters: list[ParameterSpec], gateway: Any, reports_dir: Path,
+            actor: str, description: str, narrative_template: str | None, activate: bool, masking: str,
+            title: str | None) -> tuple[ReportDefinition, Path]:
     approvals = [Approval.model_validate(a) for a in manifest.get("approvals", [])]
     sql_ok, report_ok = _last(approvals, "sql"), _last(approvals, "report")
     if not manifest.get("verification_passed"):
@@ -158,3 +168,20 @@ def freeze_report(manifest: dict, *, report_id: str, parameters: list[ParameterS
                 approved_sql_hash=definition.approved_sql_hash, parameters=names, activated=activate)
     log_event(Event.REPORT_FROZEN, f"{report_id} v{definition.version} frozen", path=str(path), parameters=names)
     return definition, path
+
+
+def freezable_literals(sql: str, dialect: str) -> list[dict]:
+    """Literals that could become parameters: [{value, type, count}] (LIMIT/OFFSET values excluded).
+    Only literals that appear once can be chosen; the others are listed so the reviewer sees why."""
+    import re as _re
+
+    found: dict[tuple[str, str], int] = {}
+    for literal in sqlglot.parse_one(sql, read=dialect).find_all(exp.Literal):
+        if literal.find_ancestor(exp.Limit, exp.Offset):
+            continue
+        if literal.is_string:
+            kind = "date" if _re.fullmatch(r"\d{4}-\d{2}-\d{2}", literal.this) else "string"
+        else:
+            kind = "integer" if _re.fullmatch(r"-?\d+", literal.this) else "number"
+        found[(literal.this, kind)] = found.get((literal.this, kind), 0) + 1
+    return [{"value": value, "type": kind, "count": count} for (value, kind), count in found.items()]

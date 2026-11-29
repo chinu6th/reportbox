@@ -5,9 +5,11 @@ from .loader import (
     child_process_env,
     config_dir,
     get_config,
+    list_apps,
     load_config,
     reset_config,
     secret_status,
+    set_active_app,
 )
 from .schemas import (
     AppProfile,
@@ -20,7 +22,7 @@ from .schemas import (
 )
 
 __all__ = [
-    "ROOT", "AppProfile", "DatabaseProfile", "LLMConfig", "LLMProfile", "ProviderConfig",
+    "ROOT", "AppProfile", "list_apps", "set_active_app", "DatabaseProfile", "LLMConfig", "LLMProfile", "ProviderConfig",
     "ReportBoxConfig", "Settings", "apply_tracing_env", "child_process_env", "config_dir", "get_config",
     "load_config", "reset_config", "secret_status",
 ]

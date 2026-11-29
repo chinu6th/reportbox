@@ -36,9 +36,9 @@ def test_repo_output_schemas_exist_in_contracts():
 
 def test_missing_variable_raises():
     with pytest.raises(ReportBoxError) as error:
-        get_prompt_registry().render("legacy.plan", app_name="X", title="T")
+        get_prompt_registry().render("sql_judge.score", requirement={}, context="C")
     assert error.value.code == "RB-PROMPT-002"
-    assert "description" in error.value.message
+    assert "candidates" in error.value.message
 
 
 def test_unknown_prompt_raises():
@@ -49,12 +49,12 @@ def test_unknown_prompt_raises():
 
 def test_variables_are_rendered_and_json_filter_works():
     rendered = get_prompt_registry().render(
-        "legacy.sql_draft", app_name="Demo", dialect="postgresql",
-        plan={"objective": "AUM"}, context="CTX", candidate_index=2,
+        "sql_generator.repair", dialect="postgresql", requirement={"objective": "AUM"}, context="CTX",
+        sql="SELECT 1", errors=["RB-SQL-007"],
     )
     assert "postgresql" in rendered.system
     assert '{"objective": "AUM"}' in rendered.user
-    assert rendered.label == "legacy.sql_draft@0.1.0"
+    assert rendered.label == "sql_generator.repair@1.1.0"
 
 
 def test_application_prompt_set_overrides_default(tmp_path):

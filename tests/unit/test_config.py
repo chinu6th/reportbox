@@ -128,4 +128,4 @@ def test_show_config_tool_hides_secrets(capsys, monkeypatch):
     output = capsys.readouterr().out
     assert "sk-do-not-print" not in output
     assert "sql_generator:" in output
-    assert "legacy.plan@" in output
+    assert "interpreter.parse@" in output
