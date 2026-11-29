@@ -11,6 +11,7 @@
 > **How to use this file:** work through the phases in order. Each phase has tasks (checkboxes), the files it touches, and an **exit gate**. A phase is done only when its gate passes and the work is committed. Tick the boxes as you go, so this file always shows where the project stands.
 
 **Change log**
+- v0.7: **Phase 3 done.** Document intake, curated knowledge base, offline versioned index builder, pinned read-only retriever, reranker and context builder are built. The real index uses OpenAI embeddings. Owner action: review `knowledge/private_banking/data_dictionary.yaml` and set `status: reviewed`.
 - v0.6: **Phase 2 done.** PostgreSQL adapter, sqlglot validator, data policy, guarded query service, MCP server and client, and gateway are built. The app now runs as the read-only `reportbox_reader` login. SQLAlchemy and httpx are no longer dependencies.
 - v0.5: **Phase 1 done**, and sample data was added to `public` (decision 8b): 63 customers and 2,451 fact rows over 24 month-ends. §13 scenarios are rewritten for this data. The agent prompt inventory is written alongside each agent (Phases 4–5); Phase 1 moved the prototype's prompts into `prompts/default/legacy.*`.
 - v0.4: **Phase 0 done.** The data is in database `postgres`, schema `public` (not `reportbox`), and each table has 3 rows (`docs/db_profile.md`). §13 scenarios are rewritten for the real data, and a data-volume decision is added to §16. The `.env.template` clean-up moves to Phase 1, where `config/` is created.
@@ -487,14 +488,16 @@ Sizes: **S** ≈ less than 1 day, **M** ≈ 1–2 days, **L** ≈ 3+ days. No da
 
 **Exit gate:** ✅ 125 tests pass (111 offline + 14 `db`). Against the real database as `reportbox_reader`: valid SELECT returns real rows; DDL/DML/multi-statement/denylisted function/unknown column/hash mismatch/no approval are rejected before reaching the DB; row cap with truncation flag and the timeout are enforced; INSERT/UPDATE/CREATE and `pgagent`/`pg_authid` access fail **even when the validator is bypassed**; a full round trip through the MCP server process works and is logged under the request id. `tests/integration/test_postgres_adapter.py` is the template contract suite for future adapters.
 
-### Phase 3 — Intake and offline RAG (M)
-- [ ] `src/intake/extract.py`: `.docx/.pdf/.txt/.md`, size/char limits from config, extension+MIME check, reject empty/encrypted/scanned PDFs, sha256, warnings
-- [ ] `knowledge/private_banking/`: architecture, data model, data dictionary, `metrics.md` (AUM, Revenue, NNA; AUM is point-in-time, not summed across months), sample queries, `glossary.yaml`, `policy.yaml`, `smoke_queries.yaml`
-- [ ] `src/rag/chunker.py`, `build_index.py` CLI (versioned collection, smoke test, manifest, activate/list/rollback) (P4)
-- [ ] `src/rag/retriever.py` (read-only, manifest-pinned, embedding-model check) + `reranker.py` + `context_builder.py`
-- [ ] Remove all index-writing code from the app
+### Phase 3 — Intake and offline RAG (M) — ✅ DONE 2026-11-29
+- [x] `src/intake/extract.py`: `.docx/.pdf/.txt/.md`; size/char limits from config; content checked against extension (magic bytes / structure); rejects empty, macro-enabled, encrypted, corrupted and scanned files; keeps headings, list items and table rows; SHA-256; warnings; codes `RB-INTAKE-001…008`
+- [x] `knowledge/private_banking/`: `data_dictionary.yaml` (drafted by the new generic tool `python -m src.tools.draft_dictionary` from the live catalog + `docs/Data Dictionary.xlsx` + sample values, PII samples withheld, then curated; **status `pending_owner_review`**), `data_model.md`, `metrics.md` (AUM point-in-time; undefined metrics listed), `glossary.yaml` (ambiguous / undefined terms marked), `sample_queries.sql` (8 queries, all verified on live data), `overview.md`, `policy.yaml`, `smoke_queries.yaml`
+- [x] `src/rag/chunker.py` (tiktoken 200/50, heading-aware), `sources.py` (one chunk per table, column, term and sample query), `build_index.py` CLI (new versioned collection per build, smoke test, atomic manifest, `--list`/`--activate`/`--no-activate`, pruning to `keep_versions`) (P4)
+- [x] `src/rag/retriever.py` (read-only, pinned to the version active at first use, embedding-model check, stale-source detection) + `reranker.py` (vector + lexical + metadata) + `context_builder.py` (`SQLContext` with evidence, live catalog tables, FK join closure, conflicts, token budget)
+- [x] `src/llm/embeddings.py`: configurable embedding provider (openai / azure_openai; `register_embedder` for more); Chroma telemetry switched off
+- [x] Index writing removed from the app; the knowledge tab is read-only; BRD upload uses intake and pre-fills the requirement for review. Prototype `src/rag.py` deleted
+- [x] Real index built with `openai:text-embedding-3-small`: version `v20261129T053941`, 79 chunks, 5/5 smoke queries passed
 
-**Exit gate:** building twice creates two versions and the app uses the one active at startup; a rebuild during a running session doesn't change its results; "Top 10 customers whose AUM > 10M" retrieves `fact_portfolio.aum_value` and `dim_customer` in top-3; static test confirms no module under `src/ui`, `src/workflow` or `src/agents` imports `build_index` or calls a Chroma write method.
+**Exit gate:** ✅ 170 tests pass (145 offline + 25 `db`). Proven: two builds create two versions; a running retriever stays on its version after a rebuild, and a new process picks up the new active version; failed smoke keeps the previous version; rollback works; on the real index, "Top 10 customers whose AUM > 10M" returns `aum_value` and `dim_customer` text in the top 3; architecture tests confirm only `src/rag/build_index.py` writes the store and nothing imports it; `db` tests confirm the dictionary, glossary and sample queries match the live database.
 
 ### Phase 4 — Agents A and B, ToT, LangGraph core (L)
 - [ ] `agents/interpreter.py` (A): `Requirement` with `ambiguities[]`; refuses write intents

@@ -1,0 +1,14 @@
+# Smoke queries run by the offline index builder before a new index version is activated.
+# Each expected term must appear in the text of the top-k evidence chunks (case-insensitive).
+# A failing smoke query keeps the previous version active (RB-RAG-004).
+queries:
+  - query: Top 10 customers whose AUM is more than 10 million
+    expect: [aum_value, dim_customer]
+  - query: Monthly revenue trend for 2024
+    expect: [revenue, dim_date]
+  - query: Net new assets by product type and risk level
+    expect: [nna_value, product_type]
+  - query: Average AUM managed per relationship manager region
+    expect: [aum_value, region]
+  - query: Show our best customers
+    expect: [AMBIGUOUS]

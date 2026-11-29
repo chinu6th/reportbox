@@ -74,6 +74,24 @@ DB_QUERY = register("RB-DB-003", "Database rejected or failed the query", "Read 
 DB_MCP = register("RB-DB-004", "MCP database server unavailable or failed", "Check the MCP server log and its startup command.")
 DB_PARAMS = register("RB-DB-005", "Query parameters missing or unexpected", "Pass exactly the :name parameters the SQL uses.")
 
+# --- Intake ------------------------------------------------------------------
+INTAKE_TYPE = register("RB-INTAKE-001", "File type not supported", "Upload a .docx, .pdf, .txt or .md file.")
+INTAKE_SIZE = register("RB-INTAKE-002", "File is too large", "Upload a smaller file or raise intake.max_file_mb.")
+INTAKE_EMPTY = register("RB-INTAKE-003", "File is empty", "Upload a file with content.")
+INTAKE_MISMATCH = register("RB-INTAKE-004", "File content does not match its extension", "Save the file in the format its name says.")
+INTAKE_MACRO = register("RB-INTAKE-005", "Macro-enabled document rejected", "Save the document without macros.")
+INTAKE_ENCRYPTED = register("RB-INTAKE-006", "File is encrypted or password protected", "Remove the password and upload again.")
+INTAKE_NO_TEXT = register("RB-INTAKE-007", "No extractable text (scanned document?)", "Upload a text-searchable PDF or a DOCX.")
+INTAKE_CORRUPT = register("RB-INTAKE-008", "File is corrupted or unreadable", "Re-save or re-export the file.")
+
+# --- Retrieval (RAG) -----------------------------------------------------------
+RAG_NO_INDEX = register("RB-RAG-001", "No active knowledge index", "Build it offline: python -m src.rag.build_index")
+RAG_MODEL_MISMATCH = register("RB-RAG-002", "Index embedding model differs from config", "Rebuild the index or restore the embedding config.")
+RAG_BUILD = register("RB-RAG-003", "Index build failed", "Fix the knowledge source named in the message.")
+RAG_SMOKE = register("RB-RAG-004", "Index smoke test failed; version not activated", "Improve the knowledge sources or the smoke queries.")
+RAG_VERSION = register("RB-RAG-005", "Index version not found", "List versions with --list and pick an existing one.")
+RAG_WEAK = register("RB-RAG-006", "Evidence too weak or conflicting to ground the request", "Clarify the request or extend the knowledge base.")
+
 # --- System ------------------------------------------------------------------
 SYS_UNEXPECTED = register("RB-SYS-001", "Unexpected internal error", "See the exception in the request log; report a defect.")
 

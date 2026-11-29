@@ -68,3 +68,27 @@ Returned by the deterministic validator (`src/safety/sql_validator.py`). The val
 | RB-DB-003 | The database rejected or failed the query (permission denied, read-only transaction, SQL error) | Read the database message and SQLSTATE in the log entry |
 | RB-DB-004 | The MCP database server could not be started or failed during a call | Check the MCP server command and its stderr / log entries |
 | RB-DB-005 | `:name` parameters are missing or unexpected | Pass exactly the parameters the SQL uses |
+
+## Intake (uploaded requirement documents)
+
+| Code | Meaning | What to do |
+|---|---|---|
+| RB-INTAKE-001 | File type is not in `intake.allowed_extensions` | Upload `.docx`, `.pdf`, `.txt` or `.md` |
+| RB-INTAKE-002 | File is larger than `intake.max_file_mb` | Upload a smaller file or raise the limit |
+| RB-INTAKE-003 | File is empty | Upload a file with content |
+| RB-INTAKE-004 | File content does not match its extension (e.g. a PDF renamed to .docx, binary data in .txt) | Save the file in the format its name says |
+| RB-INTAKE-005 | Macro-enabled Word document (contains `vbaProject.bin`) | Save without macros |
+| RB-INTAKE-006 | Encrypted or password-protected file | Remove the password |
+| RB-INTAKE-007 | No extractable text, e.g. a scanned PDF (OCR is out of scope) | Upload a text-searchable PDF or a DOCX |
+| RB-INTAKE-008 | File is corrupted or cannot be read | Re-save or re-export it |
+
+## Retrieval (RAG)
+
+| Code | Meaning | What to do |
+|---|---|---|
+| RB-RAG-001 | No active knowledge index for the application | Build it offline: `python -m src.rag.build_index` |
+| RB-RAG-002 | The active index was built with a different embedding provider/model than `config/llm.yaml` | Rebuild the index, or restore the embedding config |
+| RB-RAG-003 | Index build failed (missing or invalid knowledge source) | Fix the source named in the message |
+| RB-RAG-004 | The new index version failed its smoke queries and was not activated | Improve the sources or `smoke_queries.yaml`; the previous version stays active |
+| RB-RAG-005 | Requested index version does not exist | `python -m src.rag.build_index --list` |
+| RB-RAG-006 | Retrieved evidence is too weak or conflicting to ground SQL generation | Clarify the request, or add the missing definition to the knowledge base |

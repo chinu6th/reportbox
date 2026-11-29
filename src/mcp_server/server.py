@@ -16,7 +16,7 @@ from ..db.service import ReadQueryService, json_value
 from ..observability import ReportBoxError, get_logger, setup_logging
 from ..observability.errors import SYS_UNEXPECTED
 
-server = FastMCP("reportbox-db")
+server = FastMCP("reportbox-db", log_level="WARNING")  # our own JSON logs carry the details
 _service: ReadQueryService | None = None
 _log = get_logger("mcp_server")
 

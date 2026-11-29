@@ -18,8 +18,9 @@ from .db import get_gateway
 from .llm import get_llm, json_object
 from .models import BusinessRequirement, ExecutionPlan, ReportResult
 from .observability import Event, ReportBoxError, current, log_event, step
+from .contracts import Requirement
 from .observability.errors import APPROVAL_HASH, APPROVAL_MISSING
-from .rag import rag
+from .rag import build_context, get_retriever, render_context
 
 
 class PipelineState(TypedDict, total=False):
@@ -79,22 +80,22 @@ class ReportPipeline:
     @step("retrieve")
     def retrieve(self, state: PipelineState) -> PipelineState:
         plan = state["plan"]
-        hits = rag.retrieve(plan.objective)
-        evidence = []
-        for index, hit in enumerate(hits, start=1):
-            metadata = hit.get("metadata") or {}
-            source = metadata.get("source", "unknown")
-            evidence.append(
-                f"[evidence-{index}] source={source} distance={hit.get('distance', 'n/a')}\n"
-                f"{hit['text']}"
-            )
-        log_event(
-            Event.RAG_RETRIEVED, f"{len(hits)} evidence chunks",
-            sources=[(hit.get("metadata") or {}).get("source") for hit in hits],
+        config = get_config()
+        gateway = get_gateway()
+        query = " ".join([plan.objective, *plan.measures, *plan.dimensions, *plan.filters])
+        evidence = get_retriever().search(query)
+        requirement = Requirement(
+            request_id=current()["request_id"] or "adhoc", app_id=config.app.app_id,
+            title=state["requirement"].title, intent=plan.objective,
+            measures=plan.measures, dimensions=plan.dimensions,
+            source="document" if state["requirement"].source != "prompt" else "prompt",
         )
-        context = "\n\n".join(evidence)
-        schema = get_gateway().schema_text()
-        return {"context": f"{context}\n\nDATABASE SCHEMA:\n{schema}"}
+        context = build_context(
+            requirement, evidence, gateway.catalog(), dialect=gateway.adapter_name,
+            policy_version=gateway.policy.version, max_tokens=config.settings.rag.max_context_tokens,
+            min_score=config.settings.rag.min_score,
+        )
+        return {"context": render_context(context)}
 
     @step("generate_sql", agent="sql_generator")
     def generate_sql(self, state: PipelineState) -> PipelineState:

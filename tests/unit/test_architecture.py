@@ -100,3 +100,37 @@ def test_mcp_sdk_only_at_the_boundary():
         and path not in allowed and (SRC / "mcp_server") not in path.parents
     ]
     assert hits == [], "The MCP SDK belongs in src/mcp_server and src/db/mcp_client.py:\n" + "\n".join(hits)
+
+
+INDEX_WRITE = re.compile(r"(create_collection|get_or_create_collection|delete_collection)\(|\bcollection\.(add|upsert|update|delete|modify)\(")
+
+
+def test_only_the_offline_builder_writes_the_index():
+    allowed = SRC / "rag" / "build_index.py"
+    hits = [
+        _relative(path)
+        for path in _python_files()
+        if INDEX_WRITE.search(path.read_text(encoding="utf-8")) and path != allowed
+    ]
+    assert hits == [], "Only src/rag/build_index.py may write to the vector store (P4):\n" + "\n".join(hits)
+
+
+def _imported_modules(path: Path) -> set[str]:
+    modules = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            modules |= {alias.name for alias in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            base = node.module or ""
+            modules.add(base)
+            modules |= {f"{base}.{alias.name}" if base else alias.name for alias in node.names}
+    return modules
+
+
+def test_nothing_imports_the_offline_builder():
+    hits = [
+        _relative(path)
+        for path in _python_files()
+        if path.name != "build_index.py" and any(m.endswith("build_index") for m in _imported_modules(path))
+    ]
+    assert hits == [], "The running app must not import the index builder (P4):\n" + "\n".join(hits)

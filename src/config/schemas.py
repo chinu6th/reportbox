@@ -82,11 +82,27 @@ class IntakeConfig(_Strict):
     allowed_extensions: list[str] = Field(default_factory=lambda: [".docx", ".pdf", ".txt", ".md"])
 
 
+class RerankWeights(_Strict):
+    vector: float = Field(0.7, ge=0)
+    lexical: float = Field(0.2, ge=0)
+    metadata: float = Field(0.1, ge=0)
+
+    @model_validator(mode="after")
+    def _sum_to_one(self) -> "RerankWeights":
+        if abs(self.vector + self.lexical + self.metadata - 1.0) > 1e-6:
+            raise ValueError("weights must add up to 1.0")
+        return self
+
+
 class RagConfig(_Strict):
     top_k: int = Field(3, ge=1)
     candidate_k: int = Field(10, ge=1)
     chunk_tokens: int = Field(200, gt=0)
     chunk_overlap: int = Field(50, ge=0)
+    min_score: float = Field(0.3, ge=0, le=1)
+    max_context_tokens: int = Field(3000, gt=0)
+    keep_versions: int = Field(3, ge=1)
+    rerank_weights: RerankWeights = Field(default_factory=RerankWeights)
 
     @model_validator(mode="after")
     def _consistent(self) -> "RagConfig":

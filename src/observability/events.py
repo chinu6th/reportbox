@@ -28,6 +28,8 @@ class Event(str, Enum):
     INTERPRETER_CLARIFICATION_REQUESTED = "interpreter.clarification_requested"
 
     # Retrieval
+    RAG_INDEX_BUILT = "rag.index_built"
+    RAG_INDEX_ACTIVATED = "rag.index_activated"
     RAG_INDEX_LOADED = "rag.index_loaded"
     RAG_RETRIEVED = "rag.retrieved"
     CONTEXT_BUILT = "context.built"

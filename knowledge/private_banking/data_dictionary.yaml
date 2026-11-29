@@ -1,0 +1,296 @@
+# Data dictionary for the Private Banking application (knowledge source for the RAG index).
+# Drafted by src/tools/draft_dictionary.py from the live catalog + docs/Data Dictionary.xlsx,
+# then curated. Owner: set status to 'reviewed' and reviewed_by after checking.
+app_id: private_banking
+version: 1
+status: pending_owner_review
+generated_at: '2026-11-29T05:32:58+00:00'
+generated_from:
+  database_profile: pb_postgres
+  adapter: postgresql
+  catalog_hash: cd5eb9a1984107a73a91b8f0e1d0f9379b52e62981f0b55a3c6c6c727866843a
+  meanings: docs\Data Dictionary.xlsx
+  policy_version: pb-policy-1
+tables:
+- name: public.dim_account
+  description: Accounts in which client positions are held. Not linked to a customer directly; use fact_portfolio to relate
+    accounts to customers.
+  grain: one row per account
+  columns:
+  - name: account_id
+    type: integer
+    meaning: Unique identifier of an account
+    key: primary key
+  - name: account_type
+    type: character varying
+    meaning: Type/category of account
+    distinct: 3
+    categories:
+    - Brokerage
+    - Investment
+    - Savings
+  - name: currency
+    type: character varying
+    meaning: Account operating currency
+    distinct: 6
+    categories:
+    - CHF
+    - EUR
+    - GBP
+    - HKD
+    - SGD
+    - USD
+  - name: opened_date
+    type: date
+    meaning: Date account was opened
+    distinct: 79
+    range:
+    - '2015-01-09'
+    - '2022-12-12'
+  - name: status
+    type: character varying
+    meaning: Current account status
+    distinct: 2
+    categories:
+    - Active
+    - Closed
+- name: public.dim_customer
+  description: Private banking clients with their business segment, country of residence and risk appetite.
+  grain: one row per customer
+  columns:
+  - name: customer_id
+    type: integer
+    meaning: Unique identifier of a customer
+    key: primary key
+  - name: name
+    type: character varying
+    meaning: Customer full name
+    pii: true
+    samples: withheld (PII)
+  - name: segment
+    type: character varying
+    meaning: 'Customer business segment: Retail, HNW (high net worth) or UHNW (ultra high net worth).'
+    distinct: 3
+    categories:
+    - HNW
+    - Retail
+    - UHNW
+  - name: domicile
+    type: character varying
+    meaning: Customer country of residence
+    distinct: 10
+    categories:
+    - Brazil
+    - Canada
+    - Hong Kong
+    - India
+    - Singapore
+    - Spain
+    - Switzerland
+    - UAE
+    - United Kingdom
+    - USA
+  - name: risk_profile
+    type: character varying
+    meaning: Risk appetite classification
+    distinct: 3
+    categories:
+    - Aggressive
+    - Balanced
+    - Conservative
+- name: public.dim_date
+  description: 'Calendar of snapshot dates. Monthly snapshots are month-end dates (2023-01-31 to 2024-12-31); three historical
+    rows are mid-month (2023-01-15, 2023-03-10, 2023-07-25). date_id is a surrogate key with no date meaning: filter on full_date,
+    year, quarter or month.'
+  grain: one row per snapshot date
+  columns:
+  - name: date_id
+    type: integer
+    meaning: Surrogate key of the date dimension (not yyyymmdd). Filter on full_date, year, quarter or month instead.
+    key: primary key
+  - name: full_date
+    type: date
+    meaning: Calendar date
+    distinct: 27
+    range:
+    - '2023-01-15'
+    - '2024-12-31'
+  - name: year
+    type: integer
+    meaning: Calendar year
+    distinct: 2
+    range:
+    - 2023
+    - 2024
+  - name: quarter
+    type: integer
+    meaning: Calendar quarter
+    distinct: 4
+    range:
+    - 1
+    - 4
+  - name: month
+    type: integer
+    meaning: Calendar month number
+    distinct: 12
+    range:
+    - 1
+    - 12
+  - name: day
+    type: integer
+    meaning: Day of month
+    distinct: 7
+    range:
+    - 10
+    - 31
+- name: public.dim_product
+  description: Financial products held in portfolios, with product type, risk level and issuer.
+  grain: one row per product
+  columns:
+  - name: product_id
+    type: integer
+    meaning: Unique identifier of product
+    key: primary key
+  - name: product_name
+    type: character varying
+    meaning: Name of financial product
+    distinct: 15
+    categories:
+    - Asia Dividend Equity Fund
+    - Balanced Growth Portfolio
+    - Capital Preservation Fund
+    - Emerging Market Debt
+    - European Value Equity
+    - Global Equity Fund
+    - Global Infrastructure Equity
+    - Global Macro Fund
+    - Government Bond 10Y
+    - Investment Grade Corporate Bond
+    - Multi-Asset Income Fund
+    - Singapore Government Bond 10Y
+    - Sustainable Balanced Fund
+    - US Technology Equity
+    - US Treasury 5Y
+  - name: product_type
+    type: character varying
+    meaning: Category of product
+    distinct: 3
+    categories:
+    - Bond
+    - Equity
+    - Fund
+  - name: risk_level
+    type: character varying
+    meaning: Product risk classification
+    distinct: 3
+    categories:
+    - High
+    - Low
+    - Medium
+  - name: issuer
+    type: character varying
+    meaning: Institution issuing the product
+    distinct: 12
+    categories:
+    - Amundi
+    - BlackRock
+    - Bridgewater
+    - Fidelity
+    - JPMorgan
+    - MAS
+    - PIMCO
+    - Schroders
+    - Templeton
+    - UBS
+    - US Treasury
+    - Vanguard
+- name: public.dim_relationship_manager
+  description: Relationship managers (RMs) who serve clients, with their coverage region and department. Customers relate
+    to RMs only through fact_portfolio.
+  grain: one row per relationship manager
+  columns:
+  - name: rm_id
+    type: integer
+    meaning: Unique identifier of relationship manager
+    key: primary key
+  - name: name
+    type: character varying
+    meaning: Relationship manager name
+    pii: true
+    samples: withheld (PII)
+  - name: region
+    type: character varying
+    meaning: Geographical coverage region
+    distinct: 3
+    categories:
+    - Americas
+    - APAC
+    - EMEA
+  - name: department
+    type: character varying
+    meaning: Department assignment
+    distinct: 3
+    categories:
+    - Investment Advisory
+    - Private Banking
+    - Wealth Management
+  - name: hire_date
+    type: date
+    meaning: Employee hire date
+    distinct: 15
+    range:
+    - '2008-02-16'
+    - '2022-04-20'
+- name: public.fact_portfolio
+  description: Monthly portfolio snapshot per position. aum_value is a point-in-time balance at the snapshot date; revenue
+    and nna_value are flows for the month. Join to every dimension on its *_id column.
+  grain: one row per position (customer, account, product) per snapshot date
+  columns:
+  - name: portfolio_id
+    type: integer
+    meaning: Unique portfolio identifier
+    key: primary key
+  - name: customer_id
+    type: integer
+    meaning: Reference to customer
+    key: foreign key -> public.dim_customer.customer_id
+  - name: account_id
+    type: integer
+    meaning: Reference to account
+    key: foreign key -> public.dim_account.account_id
+  - name: product_id
+    type: integer
+    meaning: Reference to product
+    key: foreign key -> public.dim_product.product_id
+  - name: date_id
+    type: integer
+    meaning: Reference to date dimension
+    key: foreign key -> public.dim_date.date_id
+  - name: rm_id
+    type: integer
+    meaning: Reference to relationship manager
+    key: foreign key -> public.dim_relationship_manager.rm_id
+  - name: aum_value
+    type: numeric
+    meaning: 'Assets under management (AUM): market value of the position at the snapshot date. A balance: never SUM across
+      dates; for a period use the latest snapshot in the period (or the average of month-end snapshots).'
+    distinct: 2451
+    range:
+    - 67776.54
+    - 43804753.55
+  - name: revenue
+    type: numeric
+    meaning: 'Revenue (fees and commissions) earned on the position during the month. A flow: may be summed over periods.'
+    distinct: 2428
+    range:
+    - 35.62
+    - 60000.0
+  - name: nna_value
+    type: numeric
+    meaning: 'Net new assets (NNA): client inflows minus outflows during the month. A flow: may be summed over periods; negative
+      means net outflow.'
+    distinct: 712
+    range:
+    - -2297196.5
+    - 5233405.51
+reviewed_by: null

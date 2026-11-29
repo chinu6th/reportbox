@@ -90,3 +90,29 @@ class LocalClient:
 
     def execute(self, **kwargs):
         return self.service.execute(**kwargs)
+
+
+class HashEmbedder:
+    """Deterministic bag-of-words embedder for offline index tests (no network)."""
+
+    provider = "hash"
+    model = "hash-512"
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def embed(self, texts):
+        import hashlib
+        import math
+
+        from src.rag.reranker import words
+
+        self.calls += 1
+        vectors = []
+        for text in texts:
+            vector = [0.0] * 512
+            for word in words(text):
+                vector[int(hashlib.sha1(word.encode()).hexdigest()[:8], 16) % 512] += 1.0
+            norm = math.sqrt(sum(v * v for v in vector)) or 1.0
+            vectors.append([v / norm for v in vector])
+        return vectors

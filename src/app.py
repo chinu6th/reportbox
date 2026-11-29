@@ -17,10 +17,11 @@ except ReportBoxError as error:
     st.error(f"ReportBox cannot start: {error}")
     st.stop()
 
+from src.intake import extract_document  # noqa: E402
 from src.models import BusinessRequirement  # noqa: E402
 from src.observability import Event, log_event, new_request_id, request_context  # noqa: E402
 from src.pipeline import ReportPipeline  # noqa: E402
-from src.rag import rag  # noqa: E402
+from src.rag import get_retriever  # noqa: E402
 from src.report import export_csv, export_excel, export_pdf  # noqa: E402
 
 st.title("ReportBox")
@@ -30,7 +31,8 @@ def current_request():
     """Context for the active request; its id survives Streamlit reruns."""
     return request_context(st.session_state.get("request_id"))
 
-tab_report, tab_knowledge = st.tabs(["Generate report", "Knowledge base"])
+
+tab_report, tab_knowledge = st.tabs(["Generate report", "Knowledge index"])
 
 if "report_result" not in st.session_state:
     st.session_state.report_result = None
@@ -38,27 +40,43 @@ if "report_approved" not in st.session_state:
     st.session_state.report_approved = False
 
 with tab_knowledge:
-    uploaded = st.file_uploader(
-        "Index PDF, DOCX, TXT, Markdown, CSV, or XLSX files",
-        accept_multiple_files=True,
-    )
-    if uploaded and st.button("Index documents"):
-        directory = Path("data/uploads")
-        directory.mkdir(parents=True, exist_ok=True)
-        paths = []
-        for file in uploaded:
-            path = directory / file.name
-            path.write_bytes(file.getvalue())
-            paths.append(path)
-        st.success(f"Indexed {rag.index(paths)} document chunks")
+    # Read-only (P4): the index is built offline with `python -m src.rag.build_index`.
+    try:
+        info = get_retriever().info()
+    except ReportBoxError as error:
+        st.error(str(error))
+    else:
+        st.write(f"Active index version **{info['version']}**, built {info['built_at']}, "
+                 f"{info['chunk_count']} chunks, embeddings {info['embedding']['provider']}:{info['embedding']['model']}")
+        st.json(info["doc_types"])
+        st.dataframe(pd.DataFrame(info["sources"]), use_container_width=True)
+        if info["stale_sources"]:
+            st.warning("Knowledge files changed since this index was built (rebuild offline, then restart): "
+                       + ", ".join(info["stale_sources"]))
 
 with tab_report:
     title = st.text_input("Report title")
+    upload = st.file_uploader("Optional: upload a requirement document (BRD)", type=["docx", "pdf", "txt", "md"])
+    if upload is not None and st.session_state.get("upload_sha") != upload.file_id:
+        try:
+            document = extract_document(upload.name, upload.getvalue())
+        except ReportBoxError as error:
+            st.error(str(error))
+        else:
+            st.session_state.upload_sha = upload.file_id
+            st.session_state.requirement_text = document.text
+            st.session_state.requirement_source = "document"
+            for warning in document.warnings:
+                st.warning(warning)
+            st.info(f"Extracted {document.char_count} characters from {document.filename}. "
+                    "Review and edit the text below before generating; it is used as business intent only.")
     requirement = st.text_area(
         "Business requirement",
-        placeholder="Show monthly revenue and top 10 customers for 2025",
+        key="requirement_text",
+        placeholder="Show monthly revenue for 2024 by region",
+        height=200,
     )
-    source = st.selectbox("Source", ["prompt", "pdf", "docx"])
+    source = st.session_state.get("requirement_source", "prompt") if upload is not None else "prompt"
 
     if st.button("Generate", type="primary"):
         if not title or not requirement:
