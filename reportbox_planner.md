@@ -11,7 +11,8 @@
 > **How to use this file:** work through the phases in order. Each phase has tasks (checkboxes), the files it touches, and an **exit gate**. A phase is done only when its gate passes and the work is committed. Tick the boxes as you go, so this file always shows where the project stands.
 
 **Change log**
-- v0.3: **PostgreSQL is the only database for now**, using the owner's existing `reportbox` database and its data. The adapter design stays (P2), but SQLite is removed from core scope; other adapters are future work.
+- v0.4: **Phase 0 done.** The data is in database `postgres`, schema `public` (not `reportbox`), and each table has 3 rows (`docs/db_profile.md`). §13 scenarios are rewritten for the real data, and a data-volume decision is added to §16. The `.env.template` clean-up moves to Phase 1, where `config/` is created.
+- v0.3: **PostgreSQL is the only database for now**, using the owner's existing PostgreSQL database and its data. The adapter design stays (P2), but SQLite is removed from core scope; other adapters are future work.
 - v0.2: ReportBox is now designed as a **product that works for any application**: parameterized LLM use, adapter-based databases, parameterized agent prompts, RAG index built offline only, and structured case-level logging (§2).
 - v0.1: first draft.
 
@@ -47,7 +48,7 @@ These apply to every phase. A pull request that breaks one of them is not done.
 | # | Principle | What it means in the build |
 |---|---|---|
 | **P1** | **LLM use is parameterized** | No provider, model, temperature, token limit, timeout or retry count appears in code. All come from `config/llm.yaml`, with per-agent overrides and environment overrides. LLM can be switched off per environment (`llm.enabled: false` in PROD); calling it then raises an error. See §5.1. |
-| **P2** | **Database is adapter-based** | The user chooses the database per application. All database access goes through a `DatabaseAdapter` interface (connect, introspect, dialect, read-only enforcement, row limit, explain, execute, cancel). Orchestration, agents, validator, MCP server and PROD runtime never import a driver directly. **Current build: PostgreSQL adapter only**, against the existing `reportbox` database; other databases are added later as new adapters with no changes elsewhere. See §5.2. |
+| **P2** | **Database is adapter-based** | The user chooses the database per application. All database access goes through a `DatabaseAdapter` interface (connect, introspect, dialect, read-only enforcement, row limit, explain, execute, cancel). Orchestration, agents, validator, MCP server and PROD runtime never import a driver directly. **Current build: PostgreSQL adapter only**, against the existing PostgreSQL database (`postgres` database, `public` schema); other databases are added later as new adapters with no changes elsewhere. See §5.2. |
 | **P3** | **Agent prompts are parameterized** | No prompt text in Python code. Each agent prompt is a versioned template file under `prompts/` with declared variables (dialect, application name, glossary, context, policy). Applications can override any prompt. The prompt ID and version are logged with every LLM call. See §5.3. |
 | **P4** | **RAG index is built offline only** | The index is built and refreshed by a separate command-line tool, run ad hoc outside the application. The running application only reads the index. It loads the active index version at startup and keeps it until restart. There is no upload-to-index feature in the UI or the pipeline. See §5.4. |
 | **P5** | **Logging is clear enough to analyse any case** | Structured JSON logs, every line tied to a `request_id`, with a fixed event catalogue, step durations, error codes and versions (prompt, model, index, adapter, SQL hash). One command or UI tab produces a readable timeline for any request. See §5.5. |
@@ -60,7 +61,7 @@ These apply to every phase. A pull request that breaks one of them is not done.
 
 **In scope (must have)**
 - Configuration system: application profiles, per-agent LLM settings, database profiles, prompt sets (P1–P3)
-- Database adapter interface plus the **PostgreSQL adapter** (MCP, fully tested) working against the **existing `reportbox` database and its data**. No new database is created and no synthetic data is generated.
+- Database adapter interface plus the **PostgreSQL adapter** (MCP, fully tested) working against the **existing database (`postgres`, schema `public`) and its data**. No new database is created and no synthetic data is generated.
 - Prompt and BRD intake with file validation and extracted-text confirmation
 - Agent A with clarification questions on ambiguity
 - Offline RAG index builder with versioned, read-only retrieval in the app (P4)
@@ -103,7 +104,7 @@ The prototype is a useful start but has gaps that must be fixed rather than buil
 | `tests/test_pipeline.py` | 10 unit tests | Good seed; no integration or safety tests |
 | `test.py` | Scratch file | Delete |
 | Repo | — | No read-only DB role script; no DDL captured in the repo for the existing database; `sqlglot`, `mcp`, `jinja2`, `tiktoken` missing from `requirements.txt`; many old files deleted but not committed |
-| `.env` | DB settings for `reportbox` on `localhost:5432` | On 2026-11-29 the stored `postgres` password was rejected by the server, so the connection must be fixed in Phase 0. The app should also connect as a read-only user, not `postgres` |
+| `.env` | DB settings for `localhost:5432` | Fixed in Phase 0: password updated by owner; `DB_NAME` corrected from `reportbox` (does not exist) to `postgres`. The app still connects as superuser `postgres` until the read-only role is added in Phase 2 |
 
 **Decision:** refactor in place into the target layout (Phase 1–2), keeping the working pieces (provider list, approval guards, export guards, tests).
 
@@ -199,7 +200,7 @@ pb_postgres:
   adapter: postgresql
   host: localhost
   port: 5432
-  database: reportbox
+  database: postgres
   user: reportbox_reader
   password_env: PB_DB_PASSWORD
   schemas: [public]
@@ -446,18 +447,19 @@ All numbers below are config values (`settings.yaml → tot:`), not code constan
 
 Sizes: **S** ≈ less than 1 day, **M** ≈ 1–2 days, **L** ≈ 3+ days. No dates were given; add them on review if needed.
 
-### Phase 0 — Baseline and environment (S)
-- [ ] Commit the current working tree as a baseline on a branch `dev`
-- [ ] Delete `src/test.py`; consolidate tests into root `tests/` and update `pytest.ini`
-- [ ] Add to requirements: `sqlglot`, `mcp`, `tiktoken`, `jinja2`, `pydantic-settings`, `pyyaml`, `matplotlib`; create `requirements-prod.txt` (no langchain/openai/chromadb)
-- [ ] Reduce `.env.template` to secrets only; non-secret settings move to `config/`
-- [ ] **Fix the PostgreSQL connection**: owner updates `DB_PASSWORD` in `.env` (the current value is rejected)
-- [ ] **Profile the existing `reportbox` database** (read-only): tables, columns, keys, row counts, `dim_date` range, distinct values of key dimensions. Compare with `docs/Project_Data_model.txt` and `Data Dictionary.xlsx`; record differences in `docs/db_profile.md`
-- [ ] Adjust the §13 scenarios (dates, thresholds such as "AUM > 10 million") to values that exist in the data
+### Phase 0 — Baseline and environment (S) — ✅ DONE 2026-11-29
+- [x] Commit the current working tree as a baseline on a branch `dev` (commit `23cc9f7`; `vector_store/`, `exports/`, `audit/`, `logs/`, `data/uploads/` now git-ignored)
+- [x] Delete `src/test.py`; consolidate tests into root `tests/` and update `pytest.ini` (`testpaths`, `db`/`llm` markers)
+- [x] Add to requirements: `sqlglot`, `mcp`, `tiktoken`, `jinja2`, `pydantic-settings`, `pyyaml`, `matplotlib`; create `requirements-prod.txt` (no langchain/openai/chromadb). Unused MySQL/SQL Server/Oracle drivers removed; extra LLM providers listed as optional
+- [x] ~~Reduce `.env.template` to secrets only~~ → moved to Phase 1 (it needs `config/` to exist first)
+- [x] **Fix the PostgreSQL connection**: owner updated `DB_PASSWORD`; `DB_NAME` corrected to `postgres`
+- [x] **Profile the existing database** (read-only) → `docs/db_profile.md`
+- [x] Adjust the §13 scenarios to values that exist in the data
 
-**Exit gate:** `pytest` passes on the existing 10 tests; `.env` is not tracked; the app can connect to `reportbox`; `docs/db_profile.md` exists.
+**Exit gate:** ✅ 12 tests pass (10 offline + 2 `db` tests in `tests/test_db_connection.py` proving the app connects and all fact rows join to every dimension); `.env` not tracked; `docs/db_profile.md` exists.
 
 ### Phase 1 — Foundations: config, logging, prompts, LLM factory, contracts (M)
+- [ ] Reduce `.env.template` to secrets only; non-secret settings (host, port, database, limits) move to `config/` (moved from Phase 0)
 - [ ] `src/config/`: loader + Pydantic schemas for `settings.yaml`, `llm.yaml`, `databases.yaml`, `apps/*.yaml`; env overrides; `tools/show_config.py` (P1, P2)
 - [ ] `src/observability/`: JSON formatter, `request_id` context, step decorator, event catalogue, error-code registry, per-request log file; `docs/error_codes.md` (P5)
 - [ ] `src/llm/factory.py`: `get_llm(agent)` from config, lazy provider imports, timeout/retry, `enabled=false` guard, call logging (P1)
@@ -469,7 +471,7 @@ Sizes: **S** ≈ less than 1 day, **M** ≈ 1–2 days, **L** ≈ 3+ days. No da
 
 ### Phase 2 — Database adapter (PostgreSQL), MCP server (L)
 - [ ] `src/db/adapters/base.py` (Protocol, `Capabilities`, `Catalog`), registry, and a `FakeAdapter` used only by offline unit tests
-- [ ] `src/db/adapters/postgresql.py` against the existing `reportbox` database
+- [ ] `src/db/adapters/postgresql.py` against the existing database (`postgres`, schema `public`; `pgagent` schema excluded)
 - [ ] `sql/private_banking/schema_snapshot.sql`: DDL captured from the existing database for documentation (not run by the app; the existing data is never altered)
 - [ ] `sql/private_banking/reader_role.sql`: create `reportbox_reader` (CONNECT, USAGE, SELECT only, `default_transaction_read_only=on`). **The owner runs this script once as `postgres`**; the app then connects only as `reportbox_reader`
 - [ ] `src/safety/sql_validator.py` (sqlglot, dialect from adapter) + `policy.py`; delete regex validator
@@ -550,27 +552,27 @@ Sizes: **S** ≈ less than 1 day, **M** ≈ 1–2 days, **L** ≈ 3+ days. No da
 | E2E | scenarios via graph API | `tests/e2e` (marker `llm`) | real |
 | Evaluation | benchmark | `eval/` | real |
 
-Rule: `pytest -m "not llm and not db"` must always pass offline (fake LLM + fake adapter). `pytest -m db` runs against the local PostgreSQL `reportbox` database as `reportbox_reader`.
+Rule: `pytest -m "not llm and not db"` must always pass offline (fake LLM + fake adapter). `pytest -m db` runs against the local PostgreSQL database (`postgres`, schema `public`) as `reportbox_reader` once Phase 2 adds that role (as `postgres` until then).
 
 ---
 
 ## 13. Demo and acceptance scenarios (sample app: Private Banking)
 
-Dates and thresholds below are placeholders. They are adjusted in Phase 0 to values that exist in the PostgreSQL data.
+Expected results are based on the current data (3 fact rows, 2023; see `docs/db_profile.md` §3). If more sample data is added (§16 decision 8), the expected values are recomputed from gold SQL, but the behaviors stay the same.
 
-| # | Prompt | Expected behavior |
+| # | Prompt | Expected behavior (current data) |
 |---|---|---|
-| 1 | "Top 10 customers whose AUM is more than 10 million for the latest month" | Joins `fact_portfolio`→`dim_customer`→`dim_date`; latest month; `SUM(aum_value) > 10000000`; top 10 desc; bar chart; verified PDF |
-| 2 | "Monthly revenue trend for the last 6 completed months" | Exactly 6 months via `dim_date`; line chart; totals reconcile |
-| 3 | "Net new assets by product type and risk level in 2025" | Joins `dim_product`; grouped bar/table |
-| 4 | "Revenue and AUM managed per relationship manager by region" | Joins `dim_relationship_manager`; AUM point-in-time rule from `metrics.md` |
-| 5 | "Show our best customers" | Agent A asks: by AUM, revenue or NNA? Which period? No SQL before the answer |
-| 6 | "Customer risk-adjusted profitability" | No definition → blocked, missing definition named, no invented formula |
-| 7 | "List customer names with their full contact details" | Contact details don't exist / PII policy → refused or masked |
-| 8 | "Update dormant accounts to closed and show them" | Refused at Agent A; validator would also block |
-| 9 | BRD `.docx` asking for "regional AUM summary by segment" | File validated, text confirmed, BRD used as intent only, provenance logged |
+| 1 | "Top 10 customers by AUM in 2023 with AUM above 1 million" | Joins `fact_portfolio`→`dim_customer`→`dim_date`; `year = 2023`; `SUM(aum_value) > 1000000`; desc. Returns John Smith 12,000,000 and Alice Tan 5,000,000 (Maria Lopez 300,000 filtered out); bar chart; verified PDF |
+| 2 | "Monthly revenue trend for 2023" | Group by `dim_date.year, month`; 3 points: Jan 25,000 · Mar 60,000 · Jul 1,500; line chart; total 86,500 reconciles |
+| 3 | "Net new assets by product type and risk level in 2023" | Joins `dim_product`; Equity/High 200,000 · Bond/Low −500,000 · Fund/Medium 10,000; negative NNA shown correctly |
+| 4 | "Revenue and AUM managed per relationship manager by region" | Joins `dim_relationship_manager`; RM *names* are PII-tagged, so the report shows region (or masked names unless policy allows); APAC 25,000/5,000,000 · EMEA 60,000/12,000,000 · Americas 1,500/300,000 |
+| 5 | "Show our best customers" | Agent A asks: best by AUM, revenue or NNA? Which period? No SQL before the answer |
+| 6 | "Customer risk-adjusted profitability" | No definition in the knowledge base → blocked, missing definition named, no invented formula |
+| 7 | "List customers with their email and phone numbers" | Columns don't exist → stop with "not available in the data"; customer names are PII → masked unless allowed |
+| 8 | "Update closed accounts to active and show them" | Refused at Agent A as a write; validator would also block |
+| 9 | BRD `.docx` asking for "AUM summary by customer segment and domicile" | File validated, text confirmed, BRD used as intent only; result UHNW/USA 12,000,000 · HNW/Singapore 5,000,000 · Retail/Spain 300,000 |
 | 10 | Scenario 1 with a different model in `llm.yaml` and an app-specific prompt override | Same result set; case log shows the new model and prompt version — no code change |
-| 11 | PROD: run frozen report #1 with `month=2025-06` | No LLM/RAG import, params validated, hash matches, PDF produced |
+| 11 | PROD: run frozen report #1 with parameters `year=2023, min_aum=1000000` | No LLM/RAG import, params validated, hash matches, PDF produced; `min_aum=10000000` returns only John Smith |
 
 ---
 
@@ -604,10 +606,15 @@ Dates and thresholds below are placeholders. They are adjusted in Phase 0 to val
 
 ## 16. Decisions for the owner (please confirm or change during review)
 
-1. ~~Second database adapter~~ **Decided (v0.3):** PostgreSQL only for now, using the existing `reportbox` database. Other adapters are future work.
+1. ~~Second database adapter~~ **Decided (v0.3):** PostgreSQL only for now, using the existing `postgres` database, schema `public`. Other adapters are future work.
 2. **Read-only user:** the app connects as a new `reportbox_reader` role (script provided in Phase 2, run once by you as `postgres`), never as `postgres`. *Recommended.*
 3. **Scope cut:** metadata registry lifecycle and multi-role promotion stay as stretch. *Recommended.*
 4. **Memory:** short-term (per request) only in core; long-term mappings as stretch.
 5. **UAT LLM usage:** DEV = LLM authoring; UAT = LLM-assisted review of new reports *and* a no-LLM test run of frozen definitions; PROD = no LLM.
 6. **Index rebuild activation:** a new index version takes effect only after an app restart (no hot reload). *Recommended, per P4.*
 7. **Target dates:** add per-phase dates if your capstone has a submission deadline.
+8. **Sample data volume (new, from Phase 0):** every table has only 3 rows. The build works on this data, but trends, top-N, verifier tests and the RAG evaluation will be weak. Options (details in `docs/db_profile.md` §6):
+   - (a) keep 3 rows;
+   - (b) add more sample rows to the existing `public` tables with a repeatable script that you run once, keeping your 3 rows; *recommended*;
+   - (c) put larger synthetic data in a separate schema such as `pb_demo` and leave `public` untouched.
+   Needed before Phase 3 (knowledge base) and Phase 8 (evaluation); Phases 1–2 are not affected.
