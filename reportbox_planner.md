@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | DRAFT v0.2, waiting for owner review |
+| **Status** | v0.13, Phases 0–9 done |
 | **Owner** | Chinmaya Malla |
 | **Purpose** | The single document that drives ReportBox development, phase by phase |
 | **Supersedes (for build purposes)** | `planner.md`, `planner_updated.md` (kept as design reference) |
@@ -11,6 +11,7 @@
 > **How to use this file:** work through the phases in order. Each phase has tasks (checkboxes), the files it touches, and an **exit gate**. A phase is done only when its gate passes and the work is committed. Tick the boxes as you go, so this file always shows where the project stands.
 
 **Change log**
+- v0.13: **Phase 9 done.** `readme.md` (architecture, setup, run DEV/PROD, adding an application, a database adapter, changing a prompt or model, tests, evaluation, case report), `docs/demo_script.md` (10 minutes) and `docs/checkpoint_evidence.md`. Added the example prompt override set `prompts/demo_override/`, the first catalog report `top_customers_by_aum` v1.0.0, and `PB_READER_PASSWORD` in `.env.template`.
 - v0.12: **Phase 8 done.** The benchmark (20 cases with gold SQL, seen vs held-out), `eval/run_eval.py` and a 50-test safety suite are built. The evaluation found 8 defect classes, all fixed; RAG went from 5/12 to 24/24 on held-out questions. Results and caveats are in `eval/results/README.md`, limitations in `docs/known_limitations.md`, and the testing guide in `docs/testing.md`.
 - v0.11: **Phase 7 done.** A new studio UI is built around the workflow, with Studio, Case log and Admin pages, plus `src.tools.case_report`. The prototype (app, pipeline, models, report module, legacy prompts and the `report_reviewer` agent) is removed. Scenario 1 passes end to end through the UI with the real LLM. 243 offline tests and 36 db/live tests pass.
 - v0.10: **Phase 6 done.** Freezing turns a delivered, approved report into an immutable, parameterized definition, and only after proving it reproduces the approved data. The PROD runtime, CLI and Streamlit catalog app run frozen reports with no LLM code reachable. Scenario 11 passes with `ENVIRONMENT=prod`, the LLM disabled and no API key. 246 offline tests and 35 db/live tests pass.
@@ -631,9 +632,11 @@ Sizes: **S** ≈ less than 1 day, **M** ≈ 1–2 days, **L** ≈ 3+ days. No da
 **Exit gate:** ✅ The evaluation report has the RAG vs no-RAG table (`eval/results/2026-11-29_gpt-4o-mini.md` and its README), and all 50 safety tests pass (offline, database and live). Full suite: 292 offline and 51 database/live tests pass.
 
 ### Phase 9 — Documentation and demo (S)
-- [ ] `readme.md`: overview, architecture, setup, **how to add a new application** (config + knowledge + build index), **how to add a database adapter**, **how to change a prompt or model**, run DEV/PROD, tests, eval, case report
-- [ ] Demo script (≈10 min): happy path → ambiguity → blocked write → verifier catch → switch model by config → rebuild index offline → freeze → PROD run without LLM → case log walkthrough → show where a new database adapter would plug in
-- [ ] Checkpoint evidence table (§1) with screenshots/log excerpts
+- [x] `readme.md`: overview, architecture, setup, **how to add a new application** (config + knowledge + build index), **how to add a database adapter**, **how to change a prompt or model**, run DEV/PROD, tests, eval, case report → `readme.md`
+- [x] Demo script (≈10 min): happy path → ambiguity → blocked write → verifier catch → switch model by config → rebuild index offline → freeze → PROD run without LLM → case log walkthrough → show where a new database adapter would plug in → `docs/demo_script.md` (with a fallback table for LLM outages)
+- [x] Checkpoint evidence table (§1) with screenshots/log excerpts → `docs/checkpoint_evidence.md` (E1–E10 with real log excerpts; the 11 screenshots listed there are captured by the owner during the demo run into `docs/evidence/`)
+
+**Exit gate:** ✅ Scenario 10 passes live (gpt-4.1-mini + prompt set `demo_override`, same result set, versions in the case log). Scenario 11 passes (frozen `top_customers_by_aum` run in PROD mode with no LLM or API key; matches an independent gold query). Offline suite green.
 
 **Exit gate:** a reviewer can follow the readme from a clean clone to a PDF.
 

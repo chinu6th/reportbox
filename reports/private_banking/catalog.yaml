@@ -1,0 +1,10 @@
+# Managed by ReportBox (freeze_report / report_catalog). Rollback = change `active`.
+reports:
+  top_customers_by_aum:
+    active: 1.0.0
+    versions:
+      1.0.0:
+        frozen_at: '2026-11-29T17:26:29+00:00'
+        frozen_by: phase9-evidence
+        sha256: 2c5648755a559988b2de872543ac2ebb31ff6466551c3048ec0b2b2345202044
+        title: Top customers by AUM as of {{ as_of }}

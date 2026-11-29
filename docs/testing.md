@@ -21,7 +21,7 @@ Enter your name in the sidebar; it is recorded on approvals. Then, on **Studio**
 
 | Request | Expected |
 |---|---|
-| Top 10 customers by AUM at the end of 2024 with AUM above 10 million | SQL review, then a bar chart passing 11/11 checks, then PDF/CSV/XLSX downloads, then "Save as catalog report" |
+| Top 10 customers by AUM at the end of 2024 with AUM above 10 million | SQL review, then a bar chart passing 11/11 checks, then PDF/CSV/XLSX downloads, then "Save to catalog" |
 | Monthly revenue trend for 2024 | Line chart, 12 points |
 | Total revenue by customer segment in 2024 | 3 rows, revenue (not AUM) |
 | Show our best customers | A question back (AUM, revenue or NNA?), no SQL |
@@ -34,7 +34,7 @@ Also try **Edit** (for example, type an `UPDATE`: it is rejected), **Reject**, *
 
 ## 3. PROD (no AI)
 
-After saving a report to the catalog, run either:
+The catalog already holds one frozen report, `top_customers_by_aum` (parameters `as_of`, `min_aum`), so you can try PROD straight away. Reports you save from the studio appear next to it. Run either:
 
 ```
 streamlit run src/ui/prod_app.py
