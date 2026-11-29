@@ -76,10 +76,15 @@ def build_pdf(package: "ReportPackage", path: Path, *, table_rows: int = 50) -> 
     story: list = [
         _p(spec.title, s["title"]),
         _p(f"{package.app_name} | request {package.request_id} | generated {package.generated_at:%Y-%m-%d %H:%M} UTC "
-           f"| verified and approved", s["meta"]),
-        _p("Request", s["h2"]), _p(package.request_text, s["body"]),
-        _p("Summary", s["h2"]), _p(spec.summary, s["body"]),
+           + (f"| frozen report {package.report_ref}, invariants passed" if package.report_ref
+              else "| verified and approved"), s["meta"]),
+        _p("About this report" if package.report_ref else "Request", s["h2"]), _p(package.request_text, s["body"]),
     ]
+    if package.parameters:
+        from .narrative import params_text
+
+        story += [_p("Parameters for this run", s["h2"]), _p(params_text(package.parameters), s["body"])]
+    story += [_p("Summary", s["h2"]), _p(spec.summary, s["body"])]
     if spec.insights:
         story.append(_p("Key insights", s["h2"]))
         story.append(ListFlowable([ListItem(_p(i.text, s["body"]), leftIndent=10) for i in spec.insights],
@@ -114,6 +119,7 @@ def build_pdf(package: "ReportPackage", path: Path, *, table_rows: int = 50) -> 
     meta = package.run_meta or {}
     provenance = [
         ["Request id", package.request_id],
+        *([["Frozen report", package.report_ref]] if package.report_ref else []),
         ["Application", f"{package.app_name} ({package.app_id})"],
         ["Environment", meta.get("environment", "")],
         ["Database adapter", meta.get("adapter", "")],

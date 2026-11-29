@@ -226,3 +226,6 @@ exports/
 audit/
 logs/
 data/uploads/
+
+# Office lock files (created while a document is open)
+~$*

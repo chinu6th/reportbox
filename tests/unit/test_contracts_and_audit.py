@@ -19,7 +19,7 @@ def test_sql_candidate_rejects_wrong_hash():
 
 
 def test_report_definition_requires_matching_hash():
-    common = dict(app_id="a", report_id="top_customers", version="1.0.0", adapter="postgresql",
+    common = dict(app_id="a", report_id="top_customers", version="1.0.0", title="Top", adapter="postgresql",
                   dialect="postgresql", sql="SELECT 1", chart=ChartSpec(type="table"))
     ReportDefinition(sql_hash=sha256_text("SELECT 1"), **common)
     with pytest.raises(ValidationError):

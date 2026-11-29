@@ -63,6 +63,9 @@ class Event(str, Enum):
     # Delivery and release
     DELIVERY_EXPORTED = "delivery.exported"
     REPORT_FROZEN = "report.frozen"
+    REPORT_ACTIVATED = "report.activated"
+    PROD_RUN_STARTED = "prod.run.started"
+    PROD_RUN_FAILED = "prod.run.failed"
     PROD_RUN_COMPLETED = "prod.run.completed"
 
     # LLM calls

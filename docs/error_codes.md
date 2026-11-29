@@ -2,7 +2,7 @@
 
 Every failure shown to a user or written to a log carries one of these codes, in the `error_code` field of the JSON log line. Codes are registered in `src/observability/errors.py`. A unit test makes sure every registered code is listed here.
 
-Format: `RB-<AREA>-<NNN>`. Areas are added as phases are built: `INTAKE` (Phase 3), `RAG` (Phase 3), `SQL` and `DB` (Phase 2), `VERIFY` and `DELIVERY` (Phase 5), `APPROVAL` (Phases 4-5).
+Format: `RB-<AREA>-<NNN>`. Areas are added as phases are built: `INTAKE` (Phase 3), `RAG` (Phase 3), `SQL` and `DB` (Phase 2), `VERIFY` and `DELIVERY` (Phase 5), `FREEZE` and `PROD` (Phase 6), `APPROVAL` (Phases 4-5).
 
 ## Configuration
 
@@ -67,6 +67,13 @@ Returned by the deterministic validator (`src/safety/sql_validator.py`). The val
 |---|---|---|
 | RB-VERIFY-001 | Agent D found a mismatch between the report and the data (missing column, wrong plotted value, untraceable number, wrong ranking claim, empty result with insights) | Read the failed checks; the visualizer retries up to `workflow.max_fix_loops` times, then the request escalates |
 | RB-VERIFY-002 | Delivery requested for a report that has not passed verification | Only verified reports can be delivered; fix and re-verify |
+| RB-FREEZE-001 | Freeze requested for a report that was not delivered, or whose approvals or verification no longer match | Freeze only a delivered report; re-run the request if it changed |
+| RB-FREEZE-002 | A parameter's value does not appear exactly once as a literal in the approved SQL | Choose a literal that appears once (e.g. the date or threshold), or keep it fixed |
+| RB-FREEZE-003 | Running the parameterized SQL with its defaults does not reproduce the approved data | Check the defaults and parameter types; if the data changed since approval, re-run the request |
+| RB-PROD-001 | The frozen report or version is not in the catalog | List the catalog with `python -m src.runtime.prod_runner list` |
+| RB-PROD-002 | The definition file's SHA-256 differs from the catalog (it was edited after freezing) | Restore the file or freeze a new version; definitions are never edited |
+| RB-PROD-003 | The definition was frozen for another application, adapter or dialect | Run it in an environment with the same application and database adapter |
+| RB-PROD-004 | A report parameter is missing, unknown, of the wrong type or out of range | Pass the parameters the catalog lists, with their declared types and limits |
 | RB-DELIVERY-001 | Writing the PDF/CSV/XLSX failed | Check the exports directory (space, permissions) and the exception in the request log |
 
 ## Database

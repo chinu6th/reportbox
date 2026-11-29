@@ -172,6 +172,8 @@ class Verifier:
                 if isinstance(value, str) and ISO_DATE.match(value):
                     derived += [int(value[:4]), int(value[5:7]), int(value[8:10])]
         context = [n.value for n in extract_numbers(self.context_text)]
+        for iso in ISO_IN_TEXT.findall(self.context_text):  # "2024-12-31" in the request allows 2024, 12, 31
+            context += [int(iso[:4]), int(iso[5:7]), int(iso[8:10])]
         if self.requirement is not None:
             req = self.requirement
             context += [n.value for n in extract_numbers(" ".join(

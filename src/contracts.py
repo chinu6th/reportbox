@@ -245,21 +245,36 @@ class ParameterSpec(Contract):
 
 
 class ReportDefinition(Contract):
+    """A frozen, approved report. PROD runs only these; they are never edited (new version instead)."""
+
     app_id: str
     report_id: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
     version: str = Field(pattern=r"^\d+\.\d+\.\d+$")
+    title: str
+    description: str = ""
     adapter: str
     dialect: str
     sql: str
     sql_hash: str
     parameters: list[ParameterSpec] = Field(default_factory=list)
+    columns: list[str] = Field(default_factory=list)
+    masked_columns: list[str] = Field(default_factory=list)
     chart: ChartSpec
+    table_columns: list[str] = Field(default_factory=list)
     narrative_template: str = ""
+    limit: int | None = None
+    sort: list[SortSpec] = Field(default_factory=list)
     approvals: list[Approval] = Field(default_factory=list)
     prompt_versions: dict[str, str] = Field(default_factory=dict)
     model_versions: dict[str, str] = Field(default_factory=dict)
     index_version: str | None = None
     catalog_hash: str | None = None
+    policy_version: str = ""
+    source_request_id: str = ""
+    approved_sql_hash: str = ""        # the SQL as approved, before literals became parameters
+    report_hash: str = ""              # the report approval this definition comes from
+    data_fingerprint: str = ""         # rows of the default-parameter run at freeze time
+    frozen_by: str = ""
     created_at: datetime = Field(default_factory=_utcnow)
 
     @model_validator(mode="after")

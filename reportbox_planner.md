@@ -11,6 +11,7 @@
 > **How to use this file:** work through the phases in order. Each phase has tasks (checkboxes), the files it touches, and an **exit gate**. A phase is done only when its gate passes and the work is committed. Tick the boxes as you go, so this file always shows where the project stands.
 
 **Change log**
+- v0.10: **Phase 6 done.** Freezing turns a delivered, approved report into an immutable, parameterized definition, and only after proving it reproduces the approved data. The PROD runtime, CLI and Streamlit catalog app run frozen reports with no LLM code reachable. Scenario 11 passes with `ENVIRONMENT=prod`, the LLM disabled and no API key. 246 offline tests and 35 db/live tests pass.
 - v0.9: **Phase 5 done.** Agent C (visualizer) and Agent D (deterministic verifier) are built, along with report approval, the delivery gate and PDF/CSV/XLSX exports. Result columns derived from PII are now masked before any report step (policy `pb-policy-3`). Live runs exposed wrong segment counts, number words escaping the checks, and tables chosen for rankings and trends. All were fixed deterministically. 229 offline tests and 33 db/live tests pass.
 - v0.8: **Phase 4 done.** Agents A and B, the Tree-of-Thought subgraph, and the LangGraph workflow with clarification, approval and escalation pauses are built, plus a CLI runner. Live tests exposed balance-aggregation errors, which led to the new deterministic gate `RB-SQL-009` (policy `pb-policy-2`) and stronger prompts. All 7 live scenarios pass.
 - v0.7: **Phase 3 done.** Document intake, curated knowledge base, offline versioned index builder, pinned read-only retriever, reranker and context builder are built. The real index uses OpenAI embeddings. Owner action: review `knowledge/private_banking/data_dictionary.yaml` and set `status: reviewed`.
@@ -551,14 +552,33 @@ Sizes: **S** ≈ less than 1 day, **M** ≈ 1–2 days, **L** ≈ 3+ days. No da
 
 *Known limitation:* gpt-4o-mini still adds commentary clauses without numbers ("indicating a concentration of wealth"). The verifier checks numbers and entities, not tone, so the human report approval is the control for wording.
 
-### Phase 6 — Freeze and PROD runtime, no LLM (M)
-- [ ] `reporting/freeze.py`: immutable `reports/<app>/<report_id>/<version>/definition.yaml` (see `ReportDefinition`)
-- [ ] `runtime/prod_runner.py`: load → validate params → re-check hash and adapter/dialect match → execute via MCP → deterministic chart/PDF → invariants → audit
-- [ ] `ui/prod_app.py`: catalog → parameter form → run → PDF
-- [ ] Static import test: `runtime/` has no imports from `llm/ rag/ agents/ workflow/`; runtime test with LLM packages blocked
-- [ ] Active-version pointer for rollback (config change, never an edit)
+### Phase 6 — Freeze and PROD runtime, no LLM (M) — ✅ DONE 2026-11-29
+- [x] Delivery now also writes `exports/<app>/<request_id>/report_package.json`. It holds the spec, SQL, approvals, run metadata, masked columns, limit and sort, and a fingerprint of the rows (not the rows themselves). Freezing reads this file, so it works after the authoring process has ended.
+- [x] `reporting/freeze.py` plus the CLI `python -m src.tools.freeze_report <request_id> --report-id ... --param as_of=date:2024-12-31 --param min_aum=number:10000000 --actor ...`:
+  - **Eligibility:** verification passed; the SQL approval hash and the report approval hash match.
+  - **Parameterization:** each parameter's default must appear exactly once as a literal in the approved SQL. It becomes `:name`, and dates become `CAST(:name AS DATE)`. LIMIT values stay fixed.
+  - **Validation:** the parameterized SQL is re-validated, and its parameter list must match.
+  - **Equivalence:** the SQL is re-run with the defaults. The masked rows must equal the approved rows and the report approval hash must recompute from them. Otherwise nothing is frozen (`RB-FREEZE-001…003`).
+  - **Title:** a parameter value written in the title becomes a placeholder; `--title` can override it.
+- [x] Definitions are written once to `reports/<app>/<report_id>/<version>/definition.yaml`; there is no overwrite, and each new freeze gets the next major version. `reports/<app>/catalog.yaml` records each version's SHA-256 and the **active-version pointer**. Rollback is `python -m src.tools.report_catalog activate <id> <version>`, which is audited. A definition edited after freezing is refused (`RB-PROD-002`).
+- [x] `runtime/prod_runner.py` (CLI: `list`, `run <id> --param k=v`):
+  - **Load:** the catalog pointer and hash check.
+  - **Environment check:** app, adapter and dialect (`RB-PROD-003`).
+  - **Parameter check:** types, allowed values and ranges; unknown or missing parameters are refused (`RB-PROD-004`).
+  - **Execute:** via MCP. The server re-validates and checks the hash; the approval reference is `FROZEN:<id>@<version>`.
+  - **Mask PII:** the frozen masked columns plus anything the current policy flags.
+  - **Invariants:** the result columns must equal the frozen ones, then Agent D's checks run on a deterministic, sandboxed Jinja2 narrative.
+  - **Deliver:** PDF/CSV/XLSX in `exports/<app>/prod/<id>/<request_id>/`, and `prod.run.completed` in the audit.
+- [x] `ui/prod_app.py` (Streamlit): pick a report and version, fill a parameter form typed from the definition, run, see the summary, chart, data and invariants, and download the PDF/CSV/XLSX.
+- [x] Architecture rule: the **transitive** import graph of the runtime, the PROD app and the MCP server contains no `llm/ rag/ agents/ workflow/` modules and no LLM packages. A subprocess test runs scenario 11 with those packages blocked from importing.
+- [x] Verifier fix found here: a date in the request (`2024-12-31`) now allows its year, month and day in the narrative.
 
-**Exit gate:** scenario 11 passes with `ENVIRONMENT=prod`, `llm.enabled=false`, no API key set.
+**Exit gate:** ✅ `tests/integration/test_prod_runtime.py` covers scenario 11:
+- Scenario 1 is authored through the real workflow, gateway, MCP and PostgreSQL (with the scripted LLM), approved twice, delivered and frozen with `as_of`/`min_aum`.
+- It then runs in a **separate process** with `ENVIRONMENT=prod`, `llm.enabled=false`, `OPENAI_API_KEY` empty and LLM imports blocked. Parameters are `as_of=2024-06-30, min_aum=5000000`.
+- The rows equal the gold SQL for those parameters, the invariants pass, a PDF is produced, and no LLM module was loaded.
+- The PROD app runs the same report through Streamlit's AppTest.
+- A live check (real LLM authoring, the freeze CLI, the prod CLI and rollback) also passed.
 
 ### Phase 7 — UI (DEV/UAT studio) (M)
 - [ ] `ui/app.py` around the graph thread: app selector → request (prompt or BRD → extracted text → confirm) → clarifications → evidence panel → SQL review (best + alternates, scores, prune reasons; approve/reject/edit) → results preview → report review (chart, narrative, verification checklist) → approve → downloads → "Saved as report X v1"

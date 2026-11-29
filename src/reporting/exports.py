@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import json
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -42,10 +43,38 @@ class ReportPackage:
     masked_columns: list[str] = field(default_factory=list)
     policy_version: str = ""
     generated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    # what freezing needs later (Phase 6); PROD runs also fill parameters / report_ref
+    limit: int | None = None
+    sort: list[dict] = field(default_factory=list)
+    catalog_hash: str = ""
+    dialect: str = ""
+    parameters: dict = field(default_factory=dict)
+    report_ref: str = ""            # e.g. "top_customers_by_aum v1.0.0" for a frozen PROD run
 
     @property
     def report_hash(self) -> str:
         return report_hash(self.spec.model_dump(mode="json"), self.sql_hash, self.rows)
+
+    @property
+    def rows_hash(self) -> str:
+        return rows_fingerprint(self.rows)
+
+    def manifest(self, files: list[dict]) -> dict:
+        """Everything needed to freeze this delivery later, without the data rows."""
+        return {
+            "app_id": self.app_id, "request_id": self.request_id, "request_text": self.request_text,
+            "spec": self.spec.model_dump(mode="json"), "columns": self.columns, "row_count": len(self.rows),
+            "rows_hash": self.rows_hash, "sql": self.sql, "sql_hash": self.sql_hash,
+            "report_hash": self.report_hash, "verification_passed": self.verification.passed,
+            "approvals": [a.model_dump(mode="json") for a in self.approvals], "run_meta": self.run_meta,
+            "masked_columns": self.masked_columns, "policy_version": self.policy_version, "limit": self.limit,
+            "sort": self.sort, "catalog_hash": self.catalog_hash, "dialect": self.dialect,
+            "generated_at": self.generated_at.isoformat(), "files": files,
+        }
+
+
+def rows_fingerprint(rows: list[dict]) -> str:
+    return hashlib.sha256(json.dumps(rows, sort_keys=True, default=str).encode("utf-8")).hexdigest()
 
 
 def check_delivery_gate(package: ReportPackage) -> None:
@@ -99,9 +128,11 @@ def write_xlsx(package: ReportPackage, path: Path) -> Path:
     return path
 
 
-def deliver(package: ReportPackage, directory: Path, *, formats: list[str], pdf_table_rows: int = 50) -> list[dict]:
-    """Write the requested formats; returns [{format, path, sha256, bytes}]. Raises if the gate fails."""
-    check_delivery_gate(package)
+MANIFEST = "report_package.json"
+
+
+def write_outputs(package: ReportPackage, directory: Path, *, formats: list[str], pdf_table_rows: int = 50) -> list[dict]:
+    """Write the requested formats (no gate; callers decide what makes a run deliverable)."""
     directory.mkdir(parents=True, exist_ok=True)
     stem = f"{slug(package.spec.title)}_{package.request_id}_{package.generated_at:%Y%m%dT%H%M%S}"
     files = []
@@ -123,4 +154,13 @@ def deliver(package: ReportPackage, directory: Path, *, formats: list[str], pdf_
         raise
     except Exception as error:  # noqa: BLE001 - any writer failure becomes one coded error
         raise ReportBoxError(DELIVERY_FAILED, f"Export failed: {error}") from error
+    return files
+
+
+def deliver(package: ReportPackage, directory: Path, *, formats: list[str], pdf_table_rows: int = 50) -> list[dict]:
+    """Authoring delivery: gate, then files, then the manifest that freezing reads.
+    Returns [{format, path, sha256, bytes}]."""
+    check_delivery_gate(package)
+    files = write_outputs(package, directory, formats=formats, pdf_table_rows=pdf_table_rows)
+    (directory / MANIFEST).write_text(json.dumps(package.manifest(files), indent=2, default=str), encoding="utf-8")
     return files

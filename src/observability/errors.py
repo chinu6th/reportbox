@@ -72,6 +72,13 @@ APPROVAL_REPORT = register("RB-APPROVAL-003", "Report not approved, or changed a
 # --- Verification and delivery -----------------------------------------------------
 VERIFY_FAILED = register("RB-VERIFY-001", "Report does not match the data", "Read the failed checks; the visualizer retries, then the request escalates.")
 VERIFY_BLOCKED = register("RB-VERIFY-002", "Delivery blocked: report not verified", "Only reports that passed verification can be delivered.")
+FREEZE_NOT_ELIGIBLE = register("RB-FREEZE-001", "Report cannot be frozen", "Freeze only delivered reports whose SQL and report approvals and verification are intact.")
+FREEZE_PARAMETER = register("RB-FREEZE-002", "Parameter value not found once in the approved SQL", "Pick a literal that appears exactly once, or leave it fixed.")
+FREEZE_NOT_EQUIVALENT = register("RB-FREEZE-003", "Parameterized SQL does not reproduce the approved data", "Check the parameter defaults; the data may also have changed since approval.")
+PROD_NOT_FOUND = register("RB-PROD-001", "Frozen report or version not found", "List the catalog: python -m src.runtime.prod_runner list")
+PROD_TAMPERED = register("RB-PROD-002", "Frozen definition was modified after freezing", "Restore the file or freeze a new version; definitions are never edited.")
+PROD_ENVIRONMENT = register("RB-PROD-003", "Definition does not match this environment", "Run it where the same application, adapter and dialect are configured.")
+PROD_PARAMETER = register("RB-PROD-004", "Report parameter is invalid", "Pass every required parameter with the declared type and range.")
 DELIVERY_FAILED = register("RB-DELIVERY-001", "Report export failed", "Check the exports directory and the exception in the request log.")
 
 # --- Database ----------------------------------------------------------------

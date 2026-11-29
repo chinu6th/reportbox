@@ -314,3 +314,12 @@ def test_table_is_replaced_by_a_chart_unless_requested(rows, columns, requested,
         table = spec(chart=ChartSpec(type="table", y=["revenue"]))
     chart = default_chart(table, rows, profile(rows, columns), requested).chart
     assert (chart.type, chart.x, chart.y) == expected
+
+
+def test_dates_in_the_request_allow_their_year():
+    report = spec(summary="Customers above 10 million at the end of 2024.", insights=[])
+    rows = ROWS
+    assert "numbers_traceable" in failed(verify_report(report, rows, COLUMNS, plotted=plot_data(CHART, rows),
+                                                       requirement=REQ, context_text="as of last month"))
+    assert verify_report(report, rows, COLUMNS, plotted=plot_data(CHART, rows), requirement=REQ,
+                         context_text="Top customers at 2024-12-31 above 10 million").passed

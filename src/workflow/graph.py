@@ -468,6 +468,7 @@ class ReportWorkflow:
     @step("deliver")
     def _node_deliver(self, state: WorkflowState) -> dict:
         selected = SQLCandidate.model_validate(state["selected"])
+        requirement = Requirement.model_validate(state["requirement"])
         result = state["result"]
         package = ReportPackage(
             app_id=state["app_id"], app_name=self.config.app.display_name, request_id=state["request_id"],
@@ -477,6 +478,9 @@ class ReportWorkflow:
             approvals=[Approval.model_validate(a) for a in state.get("approvals", [])],
             run_meta=state.get("run_meta", {}), chart_path=state.get("chart_path") or None,
             masked_columns=state.get("masked_columns", []), policy_version=self.gateway.policy.version,
+            limit=requirement.limit, sort=[s.model_dump(mode="json") for s in requirement.sort],
+            catalog_hash=state.get("validations", {}).get(selected.candidate_id, {}).get("catalog_hash", ""),
+            dialect=self.gateway.dialect,
         )
         delivery = self.config.settings.delivery
         try:

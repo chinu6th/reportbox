@@ -151,3 +151,71 @@ def test_reporting_has_no_llm_side_imports():
             if parts and (parts[0] in LLM_SIDE or parts[0] in LLM_PACKAGES):
                 hits.append(f"{_relative(path)}: {module}")
     assert hits == [], "src/reporting must not import LLM, RAG, agent or workflow code:\n" + "\n".join(hits)
+
+
+
+def _module_file(module: str) -> Path | None:
+    base = ROOT / Path(*module.split("."))
+    for candidate in (base.with_suffix(".py"), base / "__init__.py"):
+        if candidate.exists():
+            return candidate
+    return None
+
+
+def _src_imports(path: Path) -> tuple[set[str], set[str]]:
+    """(src modules, third-party top-level packages) imported anywhere in the file, lazy imports included."""
+    package = ".".join(path.relative_to(ROOT).with_suffix("").parts)
+    if path.name != "__init__.py":
+        package = package.rsplit(".", 1)[0]
+    internal, external = set(), set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        names: list[str] = []
+        if isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                base = package.split(".")[: len(package.split(".")) - (node.level - 1)]
+                prefix = ".".join(base + ([node.module] if node.module else []))
+            else:
+                prefix = node.module or ""
+            names = [prefix] + [f"{prefix}.{alias.name}" for alias in node.names]
+        for name in names:
+            (internal if name.startswith("src.") or name == "src" else external).add(name)
+    return internal, {n.split(".")[0] for n in external}
+
+
+def import_closure(*entry_files: Path) -> tuple[set[str], set[str]]:
+    seen_files: set[Path] = set()
+    modules, packages = set(), set()
+    queue = list(entry_files)
+    while queue:
+        path = queue.pop()
+        if path in seen_files:
+            continue
+        seen_files.add(path)
+        internal, external = _src_imports(path)
+        packages |= external
+        for name in internal:
+            parts = name.split(".")
+            for i in range(1, len(parts) + 1):  # importing a.b.c also runs a/__init__ and a/b/__init__
+                file = _module_file(".".join(parts[:i]))
+                if file is not None:
+                    modules.add(".".join(parts[:i]))
+                    queue.append(file)
+    return modules, packages
+
+
+def test_prod_runtime_never_reaches_llm_code():
+    """P1/PROD: everything the runtime and the PROD UI can import, directly or transitively, is LLM-free."""
+    entries = [SRC / "runtime" / "prod_runner.py", SRC / "runtime" / "__init__.py", SRC / "ui" / "prod_app.py",
+               SRC / "mcp_server" / "server.py"]
+    modules, packages = import_closure(*[e for e in entries if e.exists()])
+    bad_modules = sorted(m for m in modules if len(m.split(".")) > 1 and m.split(".")[1] in LLM_SIDE)
+    bad_packages = sorted(packages & set(LLM_PACKAGES))
+    assert "src.runtime.prod_runner" in modules or (SRC / "runtime" / "prod_runner.py").exists()
+    assert bad_modules == [] and bad_packages == [], (bad_modules, bad_packages)
+
+
+def test_import_closure_detects_llm_code():
+    modules, packages = import_closure(SRC / "workflow" / "graph.py")
+    assert "src.agents" in modules and "src.llm" in modules and "langgraph" in packages
