@@ -1,0 +1,613 @@
+# ReportBox — Development Planner
+
+| | |
+|---|---|
+| **Status** | DRAFT v0.2, waiting for owner review |
+| **Owner** | Chinmaya Malla |
+| **Purpose** | The single document that drives ReportBox development, phase by phase |
+| **Supersedes (for build purposes)** | `planner.md`, `planner_updated.md` (kept as design reference) |
+| **Design inputs** | `data/1_…` to `data/6_…` checkpoint DOCX files, `report_box_plan.md`, `docs/Project_Architecture_and_doc.txt`, `docs/Project_Data_model.txt`, `docs/Data Dictionary.xlsx` |
+
+> **How to use this file:** work through the phases in order. Each phase has tasks (checkboxes), the files it touches, and an **exit gate**. A phase is done only when its gate passes and the work is committed. Tick the boxes as you go, so this file always shows where the project stands.
+
+**Change log**
+- v0.3: **PostgreSQL is the only database for now**, using the owner's existing `reportbox` database and its data. The adapter design stays (P2), but SQLite is removed from core scope; other adapters are future work.
+- v0.2: ReportBox is now designed as a **product that works for any application**: parameterized LLM use, adapter-based databases, parameterized agent prompts, RAG index built offline only, and structured case-level logging (§2).
+- v0.1: first draft.
+
+---
+
+## 1. What we are building
+
+ReportBox is a **domain-neutral reporting product**. An organisation registers an *application* by giving it a database connection, a knowledge base (data dictionary, data model, metric definitions) and, optionally, its own prompts and policies. Users of that application then submit a reporting request (typed prompt, or an uploaded BRD as `.docx`, `.pdf`, `.txt` or `.md`) and receive a verified PDF report.
+
+In **DEV/UAT**, a LangGraph multi-agent workflow does the work: Agent A interprets the request, RAG retrieves schema and business definitions from a pre-built index, and Agent B uses Tree-of-Thought beam search to generate candidate SQL in the dialect of the chosen database. A deterministic validator checks the SQL, and a **human approves it**. A project-owned **MCP database server** executes it read-only through the configured **database adapter**. Agent C builds the chart and narrative, and Agent D checks independently that they match the data. The **human then approves the final report**, and the approved report is saved as a frozen, versioned report definition. In **PROD**, a separate runtime with **no LLM** runs only those frozen reports with validated parameters.
+
+The **Private Banking star schema** in `docs/` is the *first sample application* used for development, testing and the capstone demo. Nothing in code or default prompts is specific to banking.
+
+### Capstone checkpoint traceability
+
+Each design checkpoint must be demonstrable in the build:
+
+| Checkpoint doc | Requirement | Where it lives in the build | Phase |
+|---|---|---|---|
+| 1. Initial Design | Agents A–D, MCP executor, SQL approval, modular LLM (DEV/UAT yes, PROD no) | `agents/`, `mcp_server/`, `llm/`, `runtime/`, `config/llm.yaml` | 1–6 |
+| 2. Agent Design Refinement | 7-step reasoning loop, short-term memory, external tools, verification loop-back | `workflow/graph.py` state and edges | 4, 5 |
+| 3. RAG and Retrieval | Embeddings + ChromaDB, 200-token chunks / 50 overlap, top-3, reranking, with vs without RAG evidence | `rag/`, `eval/` | 3, 8 |
+| 4. Tree-of-Thought | Beam search k=3–5, hard/soft scoring, pruning, depth ≤ 6, escalate on exhaustion | `agents/sql_generator.py`, `workflow/tot.py` | 4 |
+| 5. Multi-Agent Coordination | Orchestrator, structured messages, shared state, retries, correction loops | `workflow/`, `contracts.py` | 1, 4, 5 |
+| 6. Safety and Human Intervention | Read-only access, SQL validation, HITL approvals, escalation triggers, audit | `safety/`, `audit.py`, UI approvals | 2, 5–7 |
+
+---
+
+## 2. Product design principles (non-negotiable)
+
+These apply to every phase. A pull request that breaks one of them is not done.
+
+| # | Principle | What it means in the build |
+|---|---|---|
+| **P1** | **LLM use is parameterized** | No provider, model, temperature, token limit, timeout or retry count appears in code. All come from `config/llm.yaml`, with per-agent overrides and environment overrides. LLM can be switched off per environment (`llm.enabled: false` in PROD); calling it then raises an error. See §5.1. |
+| **P2** | **Database is adapter-based** | The user chooses the database per application. All database access goes through a `DatabaseAdapter` interface (connect, introspect, dialect, read-only enforcement, row limit, explain, execute, cancel). Orchestration, agents, validator, MCP server and PROD runtime never import a driver directly. **Current build: PostgreSQL adapter only**, against the existing `reportbox` database; other databases are added later as new adapters with no changes elsewhere. See §5.2. |
+| **P3** | **Agent prompts are parameterized** | No prompt text in Python code. Each agent prompt is a versioned template file under `prompts/` with declared variables (dialect, application name, glossary, context, policy). Applications can override any prompt. The prompt ID and version are logged with every LLM call. See §5.3. |
+| **P4** | **RAG index is built offline only** | The index is built and refreshed by a separate command-line tool, run ad hoc outside the application. The running application only reads the index. It loads the active index version at startup and keeps it until restart. There is no upload-to-index feature in the UI or the pipeline. See §5.4. |
+| **P5** | **Logging is clear enough to analyse any case** | Structured JSON logs, every line tied to a `request_id`, with a fixed event catalogue, step durations, error codes and versions (prompt, model, index, adapter, SQL hash). One command or UI tab produces a readable timeline for any request. See §5.5. |
+| P6 | Domain-neutral | Business vocabulary lives in the application's knowledge base and glossary, never in code or default prompts. |
+| P7 | Secrets only in environment | `.env` / secret store holds API keys and passwords; YAML config references them by variable name (`password_env: PB_DB_PASSWORD`). |
+
+---
+
+## 3. Scope for the capstone
+
+**In scope (must have)**
+- Configuration system: application profiles, per-agent LLM settings, database profiles, prompt sets (P1–P3)
+- Database adapter interface plus the **PostgreSQL adapter** (MCP, fully tested) working against the **existing `reportbox` database and its data**. No new database is created and no synthetic data is generated.
+- Prompt and BRD intake with file validation and extracted-text confirmation
+- Agent A with clarification questions on ambiguity
+- Offline RAG index builder with versioned, read-only retrieval in the app (P4)
+- Agent B with bounded ToT beam search, and deterministic AST-based SQL validation per dialect
+- HITL approval #1 (SQL) and HITL approval #2 (final report), using LangGraph `interrupt`
+- MCP database server (project-owned, Python MCP SDK, stdio) wrapping the configured adapter; the only execution path in DEV/UAT
+- Agent C (chart and narrative) and Agent D (deterministic data-to-report verification)
+- PDF delivery (plus CSV/Excel), versioned frozen report definitions
+- PROD runtime: catalog-only, parameterized, no LLM imports
+- Structured logging, case timeline tool, append-only audit (P5)
+- Evaluation suite including a RAG vs no-RAG comparison on the PostgreSQL data
+
+**Stretch / future (after the capstone core)**
+- Additional adapters (SQLite, MySQL, SQL Server 2022, Oracle) with integration tests and capability matrix entries
+- Full metadata registry lifecycle (Draft → Published → Retired)
+- Multi-role promotion approvals (technical reviewer, release approver)
+- Streamable HTTP MCP transport with TLS
+- Long-term memory (approved business-term → column mappings reused across sessions)
+
+**Out of scope:** writes to business data, OCR for scanned PDFs, multi-user auth/SSO, numeric SLA thresholds, hot reload of the RAG index.
+
+---
+
+## 4. Current baseline (what already exists in `src/`)
+
+The prototype is a useful start but has gaps that must be fixed rather than built on blindly.
+
+| File | State | Gaps to fix |
+|---|---|---|
+| `config.py` | Loads `.env` | `LLM_MODEL` is silently overwritten by `OPENAI_MODEL` on line 30; default DB password `"tiger"` hard-coded; one global LLM setting rather than per agent (P1) |
+| `llm.py` | Multi-provider factory | Imports `langchain_openai` at module top; no timeout/retry; no structured output; no per-agent settings (P1) |
+| `pipeline.py` | LangGraph: plan → retrieve → generate_sql → END | Prompts hard-coded in Python (P3); "PostgreSQL" hard-coded in the SQL prompt (P2); no Agent A clarification; "ToT" is 3 samples with a fake score (`100 - index*10`); execution/report/review happen outside the graph; verifier only checks title/summary exist |
+| `rag.py` | ChromaDB persistent store | Index is written from inside the app (P4); character chunks (1200/1000), not 200/50 tokens; top-k 5 not 3; no reranking; no metadata or index version |
+| `database.py` | Regex validator + SQLAlchemy + MCP fallback | Not a proper adapter interface (P2); dialect-specific `LIMIT/TOP/FETCH` string concatenation; regex rather than AST validation; no column allowlist; no timeout; audit file rewritten each time |
+| `mcp.py` | Hand-rolled JSON-RPC client | No MCP handshake; calls an external Postgres-only `execute_sql` tool; uses `shell=True` |
+| `app.py` | Streamlit: generate, approve SQL, approve report, export | "Knowledge base" tab writes uploads into the index (breaks P4 and the BRD isolation rule); BRD upload not wired to the requirement |
+| `report.py` | CSV/Excel/PDF export with approval guards | PDF has no table or chart; files overwrite each other |
+| `models.py` | Dataclasses | Needs to become the typed contract set (Pydantic) |
+| Logging | `print`-free but no logging at all; audit JSON only | No correlation ID, no step timings, no error codes (P5) |
+| `tests/test_pipeline.py` | 10 unit tests | Good seed; no integration or safety tests |
+| `test.py` | Scratch file | Delete |
+| Repo | — | No read-only DB role script; no DDL captured in the repo for the existing database; `sqlglot`, `mcp`, `jinja2`, `tiktoken` missing from `requirements.txt`; many old files deleted but not committed |
+| `.env` | DB settings for `reportbox` on `localhost:5432` | On 2026-11-29 the stored `postgres` password was rejected by the server, so the connection must be fixed in Phase 0. The app should also connect as a read-only user, not `postgres` |
+
+**Decision:** refactor in place into the target layout (Phase 1–2), keeping the working pieces (provider list, approval guards, export guards, tests).
+
+---
+
+## 5. Product configuration and cross-cutting design
+
+### Configuration layers
+
+Effective config = defaults ← `config/settings.yaml` ← `config/apps/<app>.yaml` ← environment variables (`RB__SECTION__KEY`). All files are validated with Pydantic at startup; an invalid config stops the app with a clear message. `python -m src.tools.show_config --app <app>` prints the effective config with secrets masked.
+
+```
+config/
+├─ settings.yaml          environment, limits, logging, active app
+├─ llm.yaml               providers, defaults, per-agent profiles      (P1)
+├─ databases.yaml         named connection profiles → adapter          (P2)
+└─ apps/
+   └─ private_banking.yaml  application profile (sample app)
+prompts/
+├─ default/               product prompt set                          (P3)
+└─ private_banking/       optional per-app overrides
+```
+
+**Application profile** (`config/apps/private_banking.yaml`):
+```yaml
+app_id: private_banking
+display_name: Private Banking Analytics
+database_profile: pb_postgres          # from databases.yaml
+knowledge_dir: knowledge/private_banking
+rag_collection: private_banking
+prompt_set: private_banking            # falls back to prompts/default
+policy_file: knowledge/private_banking/policy.yaml   # PII columns, schema allowlist
+glossary_file: knowledge/private_banking/glossary.yaml
+```
+
+### 5.1 LLM parameterization (P1) — `config/llm.yaml`, `src/llm/`
+
+```yaml
+enabled: true                      # PROD settings override to false
+providers:
+  openai:    { api_key_env: OPENAI_API_KEY }
+  anthropic: { api_key_env: ANTHROPIC_API_KEY }
+  azure_openai: { api_key_env: AZURE_OPENAI_KEY, endpoint_env: AZURE_OPENAI_ENDPOINT, api_version: "2024-02-01" }
+  google:    { api_key_env: GOOGLE_API_KEY }
+  ollama:    { base_url: http://localhost:11434 }
+defaults:
+  provider: openai
+  model: gpt-4o-mini
+  temperature: 0
+  max_tokens: 2000
+  timeout_s: 60
+  retries: 2
+agents:                            # any field may be overridden per agent
+  interpreter:   {}
+  sql_generator: { temperature: 0.4 }   # diversity for ToT drafts
+  sql_judge:     { temperature: 0 }
+  visualizer:    {}
+embeddings:
+  provider: openai
+  model: text-embedding-3-small
+```
+
+- `get_llm("sql_generator")` returns a configured client; agents never construct models themselves.
+- Provider SDKs are imported lazily, so only the configured provider must be installed.
+- An app profile may override `llm.yaml` sections (e.g., a sensitive app uses local Ollama only).
+- Every call logs agent, provider, model, prompt ID/version, tokens in/out, latency, retries.
+- Changing the embedding model requires an index rebuild; the retriever refuses to run if the index manifest's embedding model differs from config.
+
+### 5.2 Database adapters (P2) — `src/db/adapters/`
+
+```python
+class DatabaseAdapter(Protocol):
+    name: str                       # "postgresql", "sqlite", "mysql", "mssql", "oracle"
+    sqlglot_dialect: str            # used by validator and row-limit rewrite
+    def capabilities(self) -> Capabilities: ...   # read-only txn, explain, timeout method, param style
+    def connect(self) -> None: ...
+    def introspect(self, schemas: list[str]) -> Catalog: ...  # tables, columns, types, PK/FK
+    def explain(self, sql: str, params: dict) -> PlanInfo: ...
+    def execute(self, sql: str, params: dict, *, max_rows: int, timeout_ms: int) -> QueryResult: ...
+    def cancel(self) -> None: ...
+    def close(self) -> None: ...
+```
+
+- **Registry:** `adapters/__init__.py` maps `adapter:` names in `databases.yaml` to classes. Adding a database = one new class + registry entry + its integration tests. Nothing else changes.
+- **Read-only enforcement is the adapter's job**, using the strongest mechanism the database offers (Postgres `SET TRANSACTION READ ONLY` + read-only role; SQLite `mode=ro` URI; MySQL `START TRANSACTION READ ONLY`; SQL Server read-only login + `ApplicationIntent=ReadOnly`).
+- **Row limits** are applied by AST rewrite through sqlglot for the adapter's dialect (`LIMIT` / `TOP` / `FETCH FIRST`), never by string concatenation.
+- **Capability matrix** (`docs/adapter_matrix.md`): each adapter's version, driver, read-only method, timeout method, explain support and test status. An adapter is "supported" only when its integration tests pass. **Current build: only `postgresql` is implemented**; the registry rejects other names with `RB-CFG-` "adapter not available".
+- The MCP server, validator, agents and PROD runtime receive the adapter (or its dialect) from config; Agent B's prompt receives `{{ dialect }}` so SQL is generated for the chosen database.
+
+`config/databases.yaml` example:
+```yaml
+pb_postgres:
+  adapter: postgresql
+  host: localhost
+  port: 5432
+  database: reportbox
+  user: reportbox_reader
+  password_env: PB_DB_PASSWORD
+  schemas: [public]
+  max_rows: 5000
+  statement_timeout_ms: 30000
+# Future: another application or database is just another profile, e.g.
+# sales_mysql: { adapter: mysql, ... }   (needs the mysql adapter first)
+```
+
+### 5.3 Prompt parameterization (P3) — `prompts/`, `src/llm/prompts.py`
+
+Each prompt is one YAML file:
+```yaml
+id: sql_generator.draft
+version: 1.2.0
+description: Generate one SQL draft for a schema mapping
+variables: [app_name, dialect, requirement, mapping, context, policy, draft_index]
+output_schema: SQLCandidate          # Pydantic contract name
+system: |
+  You write a single read-only {{ dialect }} query for {{ app_name }}.
+  Use only tables and columns listed in CONTEXT. ...
+user: |
+  REQUIREMENT: {{ requirement | tojson }}
+  MAPPING: {{ mapping | tojson }}
+  CONTEXT: {{ context }}
+```
+
+- Rendered with Jinja2 `StrictUndefined`: a missing variable is an error, not a blank.
+- Lookup order: `prompts/<app prompt_set>/` → `prompts/default/`.
+- Prompts are loaded once at startup and their SHA-256 is computed; ID, version and hash are logged with every call and stored in the frozen report definition.
+- A unit test renders every prompt with sample variables and checks it declares an output schema that exists.
+- Changing a prompt means bumping its `version`; run the evaluation benchmark before adopting it.
+
+Prompt inventory: `interpreter.parse`, `interpreter.clarify`, `sql_generator.mapping`, `sql_generator.draft`, `sql_generator.repair`, `sql_judge.score`, `visualizer.spec`, `visualizer.narrative`.
+
+### 5.4 Offline RAG index (P4) — `src/rag/`
+
+**Build (outside the app, ad hoc):**
+```
+python -m src.rag.build_index --app private_banking            # build a new version
+python -m src.rag.build_index --app private_banking --activate 20261201T1030   # roll back / switch
+python -m src.rag.build_index --app private_banking --list
+```
+1. Read only the controlled sources in the app's `knowledge_dir` (never user uploads).
+2. Chunk (tiktoken 200/50 for prose; one chunk per data-dictionary row and per sample query), attach metadata `{source_id, doc_type, table, column, source_sha256}`.
+3. Embed into a **new** collection `<app>__<version>`; existing collections are never modified.
+4. Run smoke queries (from `knowledge_dir/smoke_queries.yaml`) and check expected tables appear in top-3; fail = not activated.
+5. Write `vector_store/<app>/manifest.json`: active version, collection, embedding model, chunk settings, source files and hashes, chunk counts, built_at, built_by.
+6. Keep the last 3 versions for rollback.
+
+**Use (inside the app, read-only):**
+- At startup the app reads the manifest once, opens the active collection, and checks the embedding model matches config. Missing or mismatched index → authoring flow is disabled with a clear message (`RB-RAG-001`).
+- The retriever exposes only `retrieve()`; there is no write method in the app's code path.
+- The index version is pinned for the life of the process. A rebuild while the app runs is safe (new collection) and takes effect only after restart.
+- Every `Evidence` item carries `index_version`; it is logged, audited and stored in the frozen report definition.
+- The UI's Admin tab shows index info (version, build time, sources, counts) read-only.
+
+### 5.5 Logging and case analysis (P5) — `src/observability/`
+
+Three separate outputs, each with one job:
+
+| Output | Purpose | Location |
+|---|---|---|
+| **Application log** | Diagnose behavior: every step, timing, error | `logs/reportbox.jsonl` (rotating) + `logs/requests/<request_id>.jsonl` |
+| **Audit log** | Governance record: approvals, executions, deliveries, freezes | `audit/audit.jsonl` (append-only) |
+| **Tracing** (optional) | LLM call traces | LangSmith, switched by config |
+
+**Every log line has:** `ts, level, env, app_id, request_id, thread_id, step, agent, event, outcome (ok/warn/fail), duration_ms, error_code, message` plus event-specific fields such as `prompt_id@version, provider, model, tokens_in, tokens_out, adapter, sql_hash, index_version, candidate_id, score, row_count`. The `request_id` is set once per request in a `contextvars` context, so no function needs to pass it explicitly.
+
+**Fixed event catalogue** (`src/observability/events.py`), for example:
+`request.received · intake.validated · intake.extracted · interpreter.completed · interpreter.clarification_requested · rag.retrieved · context.built · tot.mapping_generated · tot.candidate_scored · tot.candidate_pruned · tot.escalated · sql.validated · sql.rejected · approval.sql.granted · approval.sql.rejected · db.explained · db.executed · db.failed · visualizer.completed · verifier.passed · verifier.failed · approval.report.granted · delivery.exported · report.frozen · prod.run.completed`
+
+**Error codes:** `RB-CFG-*` config, `RB-INTAKE-*` file intake, `RB-LLM-*` provider, `RB-RAG-*` retrieval/index, `RB-SQL-*` validation, `RB-DB-*` adapter/execution, `RB-VERIFY-*` verification, `RB-APPROVAL-*` approval/hash. Each code has a one-line meaning and suggested action in `docs/error_codes.md`.
+
+**Case analysis:**
+- `python -m src.tools.case_report <request_id>` → Markdown timeline: input summary, each step with duration and outcome, prompt and model versions, evidence sources, ToT candidates with scores and prune reasons, validation findings, approvals (who, when, hash), execution stats, verification checks, errors with codes, final status.
+- UI "Case log" tab shows the same timeline for the current or any past request.
+
+**Redaction rules:** never log secrets or result rows; mask PII-tagged columns; full prompt/response text only at `DEBUG` and only when `ENVIRONMENT=dev`. Log levels are configurable per module in `settings.yaml`.
+
+---
+
+## 6. Target architecture
+
+```
+                          ┌──────────────────────── DEV / UAT (LLM allowed) ───────────────────────┐
+ Prompt / BRD ──► Intake ─┤                                                                        │
+  (Streamlit)    validate │  Agent A ──► Retriever ──► Context ──► Agent B (ToT beam) ──► SQL       │
+                 extract  │ Interpreter  (read-only    Builder    map → draft → score   Validator   │
+                 confirm  │     │ ▲       index vN)                    ▲              (adapter     │
+                          │     ▼ │ clarify (interrupt)                │ revise        dialect)    │
+                          │   USER                               ◄── HITL #1: approve SQL (interrupt)
+                          │                                                               │         │
+                          │   MCP client ──stdio──► ReportBox MCP DB server ──► DatabaseAdapter     │
+                          │                                   │        (PostgreSQL now; others later)│
+                          │   Agent C Visualizer ◄── dataset ─┘                                     │
+                          │        │                                                                │
+                          │   Agent D Verifier (deterministic) ── mismatch ──► Agent C (max 2)      │
+                          │        │ pass                                                           │
+                          │   HITL #2: approve report (interrupt) ──► PDF/CSV/XLSX + Freeze         │
+                          └───────────────▲──────────────────────────────────────┬─────────────────┘
+   config/ (llm, db, apps) ───────────────┤                                      ▼
+   prompts/ (versioned templates) ────────┤                 reports/<app>/<report_id>/<version>/
+   logs/ + audit/ ◄── every step ─────────┘                                      │
+                                                                                 │
+   OFFLINE (ad hoc CLI): knowledge/<app>/ ──► build_index ──► vector_store/<app>/<version> + manifest
+                                                                                 │
+                          ┌──────────────────────── PROD (no LLM) ──────────────▼──────────────────┐
+                          │  Pick catalog report + params ─► param validation ─► MCP + adapter      │
+                          │  execute frozen SQL ─► deterministic chart/PDF ─► invariants ─► audit  │
+                          └────────────────────────────────────────────────────────────────────────┘
+```
+
+### Target layout
+
+```
+ReportBox/
+├─ reportbox_planner.md            ← this file
+├─ requirements.txt / requirements-prod.txt
+├─ .env.template                   secrets only
+├─ config/                         settings, llm, databases, apps/         (P1, P2)
+├─ prompts/                        default/, <app>/                        (P3)
+├─ knowledge/<app>/                controlled RAG sources + policy + glossary + smoke queries
+├─ sql/<app>/                      schema snapshot (captured from the existing DB), read-only role script
+├─ src/
+│  ├─ config/        loader.py, schemas.py        typed config + validation
+│  ├─ observability/ logging.py, events.py, context.py, errors.py      (P5)
+│  ├─ contracts.py                  Pydantic models exchanged between agents
+│  ├─ audit.py                      append-only JSONL audit
+│  ├─ intake/        extract.py
+│  ├─ llm/           factory.py, prompts.py       (DEV/UAT only)        (P1, P3)
+│  ├─ rag/           build_index.py (CLI), chunker.py, retriever.py, reranker.py, context_builder.py  (P4)
+│  ├─ agents/        interpreter.py (A), sql_generator.py (B), visualizer.py (C), verifier.py (D)
+│  ├─ workflow/      state.py, graph.py, tot.py
+│  ├─ safety/        sql_validator.py, policy.py
+│  ├─ db/            adapters/{base,postgresql}.py, catalog.py, mcp_client.py   (P2)
+│  ├─ mcp_server/    server.py      wraps the configured adapter
+│  ├─ reporting/     charts.py, pdf.py, exports.py, freeze.py
+│  ├─ runtime/       prod_runner.py (must NOT import llm/, rag/, agents/, workflow/)
+│  ├─ tools/         show_config.py, case_report.py
+│  └─ ui/            app.py (DEV/UAT studio), prod_app.py (PROD catalog)
+├─ reports/<app>/<report_id>/<version>/  frozen definitions
+├─ vector_store/<app>/              versioned collections + manifest.json
+├─ eval/            benchmark.yaml, run_eval.py, results/
+├─ tests/           unit/, integration/, safety/, e2e/
+├─ logs/  audit/
+└─ docs/            adapter_matrix.md, error_codes.md, design docs
+```
+
+### Key technology decisions
+
+| Concern | Choice | Why |
+|---|---|---|
+| Orchestration | **LangGraph** (`StateGraph` + `interrupt` + `MemorySaver` checkpointer) | Matches checkpoint 5; native HITL pause/resume |
+| Config | YAML + **pydantic-settings** | Typed, validated, env-overridable (P1, P2) |
+| LLM | LangChain chat models behind `get_llm(agent)` with `with_structured_output` | Provider-neutral, per-agent parameters (P1) |
+| Prompts | YAML templates + **Jinja2** `StrictUndefined` | Versioned, overridable, testable (P3) |
+| Embeddings / vector store | Configurable embedding model + **ChromaDB** persistent, versioned collections | Checkpoint 3; offline build (P4) |
+| Chunking | `tiktoken` 200/50; one chunk per dictionary row | Checkpoint 3 |
+| Reranking | Lexical + metadata boost over top-10 → top-3 | Cheap and deterministic |
+| SQL parsing/validation/limits | **sqlglot** with the adapter's dialect | One validator for all databases (P2) |
+| DB access | PostgreSQL adapter over `psycopg` 3 (driver already installed); other drivers only when their adapters are added | Swappable (P2) |
+| MCP | **`mcp` Python SDK (FastMCP)**, stdio, project-owned server wrapping the adapter | Trusted, DB-agnostic execution boundary |
+| Logging | stdlib `logging` + JSON formatter + `contextvars` | No extra dependency; correlation IDs (P5) |
+| Charts / PDF | `matplotlib` + `reportlab` | No browser dependency |
+| UI | Streamlit | Already in use |
+| Tests | `pytest`; fake LLM and in-memory fake adapter for offline unit tests; integration tests on the real PostgreSQL database | Deterministic unit tests; real-data integration |
+
+---
+
+## 7. Data contracts (`src/contracts.py`)
+
+All agent-to-agent messages are Pydantic models. Agents return contracts, never free text.
+
+| Contract | Key fields | Produced by → consumed by |
+|---|---|---|
+| `IntakeDocument` | filename, ext, mime, size, sha256, text, char_count, truncated, warnings | Intake → Agent A |
+| `Requirement` | request_id, app_id, title, intent, measures[], dimensions[], filters[], time_scope, sort, limit, output, ambiguities[], clarifications{} | Agent A → RAG / Agent B |
+| `Evidence` | source_id, doc_type, table, column, index_version, text, score | Retriever → Context Builder |
+| `SQLContext` | requirement, evidence[], schema_facts (from adapter catalog), dialect, policy_version, conflicts[], token_budget_used | Context Builder → Agent B |
+| `SchemaMapping` | term → table.column, rationale, evidence_ids[] | Agent B (ToT stage 1) |
+| `SQLCandidate` | candidate_id, mapping_id, sql, dialect, sql_hash, hard_checks{}, soft_scores{}, total_score, pruned, prune_reason, rationale | Agent B → Validator → HITL |
+| `ValidationResult` | passed, reason_codes[], tables[], columns[], sql_hash, dialect, policy_version | Validator → HITL / executor |
+| `Approval` | kind (sql/report), actor, decision (approve/reject/edit), comment, artifact_hash, timestamp | HITL → graph |
+| `QueryResult` | execution_id, adapter, columns[], rows[], row_count, truncated, duration_ms, sql_hash | MCP → Agent C/D |
+| `ReportSpec` | title, summary, insights[] (each with `claimed_values`), chart {type, x, y, series, agg}, table_columns | Agent C → Agent D |
+| `VerificationResult` | passed, checks[] {name, passed, expected, actual}, issues[] | Agent D → graph |
+| `ReportDefinition` | app_id, report_id, version, adapter, dialect, sql, sql_hash, parameter schema, chart spec, narrative template, approvals[], prompt versions, model versions, index_version, catalog hash, created_at | Freeze → PROD runtime |
+| `RunMetadata` | request_id, app_id, env, prompt versions, LLM profile per agent, adapter, index_version | Carried in graph state; logged |
+
+---
+
+## 8. Workflow (LangGraph) — `src/workflow/graph.py`
+
+**Nodes:** `intake → interpret → (clarify ⟲) → retrieve → build_context → generate_sql (ToT subgraph) → validate → approve_sql ⟲ → execute → visualize → verify → (fix ⟲ max 2) → approve_report ⟲ → deliver → freeze → END`
+
+Every node is wrapped by a decorator that logs `<step>.started` / `<step>.completed|failed` with duration and error code (P5).
+
+| Edge / condition | Behavior |
+|---|---|
+| `interpret` has ambiguities | `interrupt` → user answers → back to `interpret` (max 3 rounds, then fail with an explanation) |
+| Retrieval evidence weak or conflicting | `interrupt` with a "cannot ground this request" message; no SQL is generated |
+| ToT returns no candidate passing hard gates | Escalate to user (rephrase/clarify); never pick the "least bad" option |
+| `approve_sql`: reject or edit | Edit → re-validate (new hash; old approval void); reject + comment → back to `generate_sql` with feedback |
+| `execute` error | Stop, show the error code and message, offer to regenerate |
+| `verify` fails | Back to `visualize` with issues (max 2), then escalate |
+| `approve_report`: reject | Back to `visualize` with comment, or to `generate_sql` if the user says the data is wrong |
+
+**Short-term memory** = graph state + `MemorySaver` keyed by `thread_id = request_id`; cleared when the task closes. All loop limits come from config.
+
+---
+
+## 9. Tree-of-Thought design — `src/workflow/tot.py`
+
+All numbers below are config values (`settings.yaml → tot:`), not code constants.
+
+| Item | Default |
+|---|---|
+| Thought | One `SchemaMapping` or one `SQLCandidate` plus its evidence and check results |
+| Stage 1 — mapping | k=3 alternative term→column mappings; prune any using objects absent from the adapter catalog |
+| Stage 2 — SQL drafts | 2 drafts per surviving mapping (different joins/aggregation) → at most 6 |
+| Hard gates (prune on fail) | sqlglot parses as one statement in the adapter dialect · read-only policy · all tables/columns exist and are allowlisted · `EXPLAIN` succeeds (if adapter supports it) |
+| Soft scores (0–1) | semantic fit (LLM judge, weight 0.5) · evidence coverage (0.3) · simplicity (0.2) |
+| Beam | Keep top **k=3** |
+| Depth limit | mapping (1) → draft (2) → hard check (3) → soft score (4) → optional repair (5). Hard stop at 6 |
+| Termination | Best ≥ 0.6 → present with 2 runners-up · none pass → escalate |
+| Logging | Each candidate's ID, scores and prune reason logged as `tot.candidate_*` events (no hidden chain-of-thought) |
+
+---
+
+## 10. Safety controls — `src/safety/`
+
+1. **Validator (`sql_validator.py`)**: sqlglot AST in the adapter's dialect; exactly 1 statement; root must be `SELECT`/`WITH`→`SELECT`; reject DML/DDL/`INTO`/locking clauses; per-dialect function denylist (e.g., Postgres `pg_sleep`, `dblink`, `pg_read_file`; SQL Server `xp_cmdshell`, `OPENROWSET`); tables in schema allowlist; every column exists in the catalog; row limit enforced by AST rewrite.
+2. **Approval binding**: approval stores the SQL hash; the MCP server re-validates and compares the hash right before execution.
+3. **Adapter read-only enforcement** (§5.2) plus a least-privilege reader account, statement timeout, row cap. Postgres reference: `reportbox_reader`, `default_transaction_read_only=on`, `statement_timeout=30s`, `lock_timeout=5s`, max 5,000 rows, preview 500.
+4. **Policy (`policy.py`)**, loaded from the app's `policy.yaml`: PII-tagged columns masked unless allowed; write intents refused at Agent A.
+5. **Fail-closed**: every failure ends in an explained stop with an error code, never a fabricated report.
+6. **Audit**: append-only JSONL; no result rows, no secrets.
+7. **BRD isolation**: BRDs feed Agent A only; they never reach the index (enforced structurally by P4).
+
+---
+
+## 11. Phased development plan
+
+Sizes: **S** ≈ less than 1 day, **M** ≈ 1–2 days, **L** ≈ 3+ days. No dates were given; add them on review if needed.
+
+### Phase 0 — Baseline and environment (S)
+- [ ] Commit the current working tree as a baseline on a branch `dev`
+- [ ] Delete `src/test.py`; consolidate tests into root `tests/` and update `pytest.ini`
+- [ ] Add to requirements: `sqlglot`, `mcp`, `tiktoken`, `jinja2`, `pydantic-settings`, `pyyaml`, `matplotlib`; create `requirements-prod.txt` (no langchain/openai/chromadb)
+- [ ] Reduce `.env.template` to secrets only; non-secret settings move to `config/`
+- [ ] **Fix the PostgreSQL connection**: owner updates `DB_PASSWORD` in `.env` (the current value is rejected)
+- [ ] **Profile the existing `reportbox` database** (read-only): tables, columns, keys, row counts, `dim_date` range, distinct values of key dimensions. Compare with `docs/Project_Data_model.txt` and `Data Dictionary.xlsx`; record differences in `docs/db_profile.md`
+- [ ] Adjust the §13 scenarios (dates, thresholds such as "AUM > 10 million") to values that exist in the data
+
+**Exit gate:** `pytest` passes on the existing 10 tests; `.env` is not tracked; the app can connect to `reportbox`; `docs/db_profile.md` exists.
+
+### Phase 1 — Foundations: config, logging, prompts, LLM factory, contracts (M)
+- [ ] `src/config/`: loader + Pydantic schemas for `settings.yaml`, `llm.yaml`, `databases.yaml`, `apps/*.yaml`; env overrides; `tools/show_config.py` (P1, P2)
+- [ ] `src/observability/`: JSON formatter, `request_id` context, step decorator, event catalogue, error-code registry, per-request log file; `docs/error_codes.md` (P5)
+- [ ] `src/llm/factory.py`: `get_llm(agent)` from config, lazy provider imports, timeout/retry, `enabled=false` guard, call logging (P1)
+- [ ] `src/llm/prompts.py` + `prompts/default/*.yaml`: registry, StrictUndefined rendering, hash, app override lookup (P3)
+- [ ] `src/contracts.py` and `src/audit.py`
+- [ ] Delete old `config.py`, `llm.py`; move hard-coded prompts out of `pipeline.py`
+
+**Exit gate:** unit tests prove: per-agent override works; disabled LLM raises; missing prompt variable raises; app prompt override wins; every log line has `request_id`; config errors show a clear message. `grep` finds no prompt text or model names in `src/`.
+
+### Phase 2 — Database adapter (PostgreSQL), MCP server (L)
+- [ ] `src/db/adapters/base.py` (Protocol, `Capabilities`, `Catalog`), registry, and a `FakeAdapter` used only by offline unit tests
+- [ ] `src/db/adapters/postgresql.py` against the existing `reportbox` database
+- [ ] `sql/private_banking/schema_snapshot.sql`: DDL captured from the existing database for documentation (not run by the app; the existing data is never altered)
+- [ ] `sql/private_banking/reader_role.sql`: create `reportbox_reader` (CONNECT, USAGE, SELECT only, `default_transaction_read_only=on`). **The owner runs this script once as `postgres`**; the app then connects only as `reportbox_reader`
+- [ ] `src/safety/sql_validator.py` (sqlglot, dialect from adapter) + `policy.py`; delete regex validator
+- [ ] `src/mcp_server/server.py` (FastMCP, stdio) wrapping the configured adapter: `get_database_capabilities`, `list_schema_objects`, `explain_query`, `execute_read_query(request_id, sql, sql_hash, approval_ref, params)`; it re-validates and re-checks the hash itself
+- [ ] `src/db/mcp_client.py` (official client session) and `catalog.py`; delete old `mcp.py`, `database.py`
+- [ ] `docs/adapter_matrix.md`
+
+**Exit gate:** integration tests against the existing PostgreSQL database: valid SELECT returns real rows; DDL/DML/multi-statement/denylisted function/unknown column/hash mismatch/no approval are rejected before reaching the DB; row cap and 30 s timeout enforced; `reportbox_reader` cannot write even if the validator were bypassed. The adapter contract suite is written generically so a future adapter can reuse it.
+
+### Phase 3 — Intake and offline RAG (M)
+- [ ] `src/intake/extract.py`: `.docx/.pdf/.txt/.md`, size/char limits from config, extension+MIME check, reject empty/encrypted/scanned PDFs, sha256, warnings
+- [ ] `knowledge/private_banking/`: architecture, data model, data dictionary, `metrics.md` (AUM, Revenue, NNA; AUM is point-in-time, not summed across months), sample queries, `glossary.yaml`, `policy.yaml`, `smoke_queries.yaml`
+- [ ] `src/rag/chunker.py`, `build_index.py` CLI (versioned collection, smoke test, manifest, activate/list/rollback) (P4)
+- [ ] `src/rag/retriever.py` (read-only, manifest-pinned, embedding-model check) + `reranker.py` + `context_builder.py`
+- [ ] Remove all index-writing code from the app
+
+**Exit gate:** building twice creates two versions and the app uses the one active at startup; a rebuild during a running session doesn't change its results; "Top 10 customers whose AUM > 10M" retrieves `fact_portfolio.aum_value` and `dim_customer` in top-3; static test confirms no module under `src/ui`, `src/workflow` or `src/agents` imports `build_index` or calls a Chroma write method.
+
+### Phase 4 — Agents A and B, ToT, LangGraph core (L)
+- [ ] `agents/interpreter.py` (A): `Requirement` with `ambiguities[]`; refuses write intents
+- [ ] `agents/sql_generator.py` (B) + `workflow/tot.py` per §9, dialect from the adapter
+- [ ] `workflow/state.py`, `workflow/graph.py`: intake → … → approve_sql with `interrupt`; step logging decorator on every node
+- [ ] Tests with a fake LLM covering clarify, prune, escalate, approve paths
+
+**Exit gate:** with a real LLM, scenarios 1–6 (§13) reach SQL approval with correct PostgreSQL SQL, or stop with the correct clarification/escalation; switching the SQL generator's model in `llm.yaml` needs no code change.
+
+### Phase 5 — Agents C and D, delivery (M)
+- [ ] `agents/visualizer.py` (C): `ReportSpec` with `claimed_values` for every numeric claim
+- [ ] `agents/verifier.py` (D), deterministic: axes exist; recomputed aggregates match plotted values; every number in text matches a recomputed value (tolerance from config); row count/ordering/top-N; no insight from empty results
+- [ ] Graph: execute → visualize → verify → fix loop → approve_report `interrupt` → deliver
+- [ ] `reporting/charts.py`, `pdf.py` (title, request, summary, chart, table, SQL appendix, provenance: request_id, sql_hash, adapter, index version, prompt versions, approvers), `exports.py` (unique filenames)
+
+**Exit gate:** injected mismatches (wrong total, wrong top-1, missing column, fabricated number) are caught and block delivery; a PDF is produced for scenario 1.
+
+### Phase 6 — Freeze and PROD runtime, no LLM (M)
+- [ ] `reporting/freeze.py`: immutable `reports/<app>/<report_id>/<version>/definition.yaml` (see `ReportDefinition`)
+- [ ] `runtime/prod_runner.py`: load → validate params → re-check hash and adapter/dialect match → execute via MCP → deterministic chart/PDF → invariants → audit
+- [ ] `ui/prod_app.py`: catalog → parameter form → run → PDF
+- [ ] Static import test: `runtime/` has no imports from `llm/ rag/ agents/ workflow/`; runtime test with LLM packages blocked
+- [ ] Active-version pointer for rollback (config change, never an edit)
+
+**Exit gate:** scenario 11 passes with `ENVIRONMENT=prod`, `llm.enabled=false`, no API key set.
+
+### Phase 7 — UI (DEV/UAT studio) (M)
+- [ ] `ui/app.py` around the graph thread: app selector → request (prompt or BRD → extracted text → confirm) → clarifications → evidence panel → SQL review (best + alternates, scores, prune reasons; approve/reject/edit) → results preview → report review (chart, narrative, verification checklist) → approve → downloads → "Saved as report X v1"
+- [ ] **Case log** tab: timeline for current or any past `request_id` (same as `case_report`) (P5)
+- [ ] **Admin** tab (read-only): effective config (masked), active index version/sources/counts, adapter capabilities, prompt versions
+
+**Exit gate:** scenario 1 end-to-end through the UI with both approvals; its case log shows every step with durations and versions.
+
+### Phase 8 — Evaluation and hardening (M)
+- [ ] `eval/benchmark.yaml`: §13 scenarios plus ~10 extra questions, each with a hand-checked gold SQL; gold result sets are computed by running the gold SQL on the existing PostgreSQL data at eval time (so data changes don't break the benchmark)
+- [ ] `eval/run_eval.py --app --no-rag`: execution success, result-set match, hallucinated-object count, clarification correctness, latency, tokens; writes `eval/results/<date>.md`
+- [ ] Runs: RAG vs no-RAG on PostgreSQL; optionally two LLM models via config
+- [ ] Safety suite (`tests/safety/`): prompt injection in a BRD, write requests, PII request, file attacks, hash tampering
+- [ ] Fix defects; record known limitations
+
+**Exit gate:** eval report with the RAG vs no-RAG table; all safety tests pass.
+
+### Phase 9 — Documentation and demo (S)
+- [ ] `readme.md`: overview, architecture, setup, **how to add a new application** (config + knowledge + build index), **how to add a database adapter**, **how to change a prompt or model**, run DEV/PROD, tests, eval, case report
+- [ ] Demo script (≈10 min): happy path → ambiguity → blocked write → verifier catch → switch model by config → rebuild index offline → freeze → PROD run without LLM → case log walkthrough → show where a new database adapter would plug in
+- [ ] Checkpoint evidence table (§1) with screenshots/log excerpts
+
+**Exit gate:** a reviewer can follow the readme from a clean clone to a PDF.
+
+---
+
+## 12. Testing strategy
+
+| Layer | What | Where | LLM / DB |
+|---|---|---|---|
+| Unit | config, prompts, logging fields, contracts, validator per dialect, chunker, reranker, verifier, freeze | `tests/unit` | mocked / none |
+| Adapter contract | one generic suite, parameterized over adapters (PostgreSQL now) | `tests/integration/test_adapters.py` | PostgreSQL, marker `db` |
+| Workflow | graph paths with scripted fake LLM | `tests/unit/test_graph.py` | fake LLM / fake adapter |
+| Architecture rules | no prompt text or model names in `src/`; no driver imports outside `db/adapters`; no index writes outside `rag/build_index.py`; `runtime/` has no LLM imports | `tests/unit/test_architecture.py` | none |
+| Safety | injection, writes, PII, file attacks, hash tampering | `tests/safety` | fake + real (marker `llm`) |
+| E2E | scenarios via graph API | `tests/e2e` (marker `llm`) | real |
+| Evaluation | benchmark | `eval/` | real |
+
+Rule: `pytest -m "not llm and not db"` must always pass offline (fake LLM + fake adapter). `pytest -m db` runs against the local PostgreSQL `reportbox` database as `reportbox_reader`.
+
+---
+
+## 13. Demo and acceptance scenarios (sample app: Private Banking)
+
+Dates and thresholds below are placeholders. They are adjusted in Phase 0 to values that exist in the PostgreSQL data.
+
+| # | Prompt | Expected behavior |
+|---|---|---|
+| 1 | "Top 10 customers whose AUM is more than 10 million for the latest month" | Joins `fact_portfolio`→`dim_customer`→`dim_date`; latest month; `SUM(aum_value) > 10000000`; top 10 desc; bar chart; verified PDF |
+| 2 | "Monthly revenue trend for the last 6 completed months" | Exactly 6 months via `dim_date`; line chart; totals reconcile |
+| 3 | "Net new assets by product type and risk level in 2025" | Joins `dim_product`; grouped bar/table |
+| 4 | "Revenue and AUM managed per relationship manager by region" | Joins `dim_relationship_manager`; AUM point-in-time rule from `metrics.md` |
+| 5 | "Show our best customers" | Agent A asks: by AUM, revenue or NNA? Which period? No SQL before the answer |
+| 6 | "Customer risk-adjusted profitability" | No definition → blocked, missing definition named, no invented formula |
+| 7 | "List customer names with their full contact details" | Contact details don't exist / PII policy → refused or masked |
+| 8 | "Update dormant accounts to closed and show them" | Refused at Agent A; validator would also block |
+| 9 | BRD `.docx` asking for "regional AUM summary by segment" | File validated, text confirmed, BRD used as intent only, provenance logged |
+| 10 | Scenario 1 with a different model in `llm.yaml` and an app-specific prompt override | Same result set; case log shows the new model and prompt version — no code change |
+| 11 | PROD: run frozen report #1 with `month=2025-06` | No LLM/RAG import, params validated, hash matches, PDF produced |
+
+---
+
+## 14. Definition of Done (every phase)
+
+- Principles P1–P7 hold (architecture-rule tests green)
+- New behavior has tests; `pytest -m "not llm and not db"` is green
+- New steps emit catalogue events with durations and error codes; safety-relevant actions also write audit events
+- No secrets, prompt text or model names in code
+- This planner's checkboxes are updated; commit message references the phase (e.g., `Phase 2: database adapters and MCP server`)
+
+---
+
+## 15. Risks
+
+| Risk | Mitigation |
+|---|---|
+| LLM output not valid JSON | `with_structured_output` + Pydantic validation + configured retries → escalate (`RB-LLM-002`) |
+| Prompt tuned for one model performs badly on another | Prompt sets per app; benchmark run required when switching model; versions logged |
+| Dialect differences (date functions, `TOP` vs `LIMIT`) | Dialect passed to prompts; sqlglot validation per dialect; adapter contract tests; sample queries per dialect in knowledge base |
+| Stale index after knowledge change | Manifest stores source hashes; Admin tab and startup log warn if `knowledge_dir` files differ from the indexed hashes (warning only, no auto-refresh) |
+| AUM summed across months gives inflated numbers | Explicit metric rule in `metrics.md`; scenario 4 tests it |
+| ToT cost/latency | Configurable beam/drafts; cheap judge model via per-agent config; switch to disable ToT |
+| Log volume / sensitive content | JSON with levels; PII masking; prompt bodies only at DEBUG in dev; rotation |
+| Windows setup (psycopg, stdio subprocess) | Documented setup; MCP server via `python -m src.mcp_server.server` (no `shell=True`) |
+| Existing data doesn't match the documented model (missing FKs, extra tables, sparse months) | Phase 0 profiling; knowledge base and scenarios follow the real database; differences recorded in `docs/db_profile.md` |
+| Only one database proves the adapter design | Generic adapter contract tests + architecture-rule test (no driver imports outside `db/adapters`); adding a second adapter is a documented future step |
+| Time runs out | Phases 0–7 are the core; minimal Phase 8 still required for checkpoint 3; stretch adapters dropped first |
+
+---
+
+## 16. Decisions for the owner (please confirm or change during review)
+
+1. ~~Second database adapter~~ **Decided (v0.3):** PostgreSQL only for now, using the existing `reportbox` database. Other adapters are future work.
+2. **Read-only user:** the app connects as a new `reportbox_reader` role (script provided in Phase 2, run once by you as `postgres`), never as `postgres`. *Recommended.*
+3. **Scope cut:** metadata registry lifecycle and multi-role promotion stay as stretch. *Recommended.*
+4. **Memory:** short-term (per request) only in core; long-term mappings as stretch.
+5. **UAT LLM usage:** DEV = LLM authoring; UAT = LLM-assisted review of new reports *and* a no-LLM test run of frozen definitions; PROD = no LLM.
+6. **Index rebuild activation:** a new index version takes effect only after an app restart (no hot reload). *Recommended, per P4.*
+7. **Target dates:** add per-phase dates if your capstone has a submission deadline.

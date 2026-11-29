@@ -2,6 +2,7 @@
 __pycache__/
 *.py[codz]
 *$py.class
+.env
 
 # C extensions
 *.so
@@ -218,3 +219,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# ReportBox: generated / local-only artifacts
+vector_store/
+exports/
+audit/
+logs/
+data/uploads/
