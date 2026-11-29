@@ -1,0 +1,2 @@
+# Frozen report definitions are SHA-256 checked byte for byte: never convert their line endings.
+reports/** -text
