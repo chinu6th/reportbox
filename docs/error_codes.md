@@ -2,7 +2,7 @@
 
 Every failure shown to a user or written to a log carries one of these codes, in the `error_code` field of the JSON log line. Codes are registered in `src/observability/errors.py`. A unit test makes sure every registered code is listed here.
 
-Format: `RB-<AREA>-<NNN>`. Areas are added as phases are built: `INTAKE` (Phase 3), `RAG` (Phase 3), `SQL` and `DB` (Phase 2), `VERIFY` (Phase 5), `APPROVAL` (Phase 4).
+Format: `RB-<AREA>-<NNN>`. Areas are added as phases are built: `INTAKE` (Phase 3), `RAG` (Phase 3), `SQL` and `DB` (Phase 2), `VERIFY` and `DELIVERY` (Phase 5), `APPROVAL` (Phases 4-5).
 
 ## Configuration
 
@@ -59,6 +59,15 @@ Returned by the deterministic validator (`src/safety/sql_validator.py`). The val
 |---|---|---|
 | RB-APPROVAL-001 | Execution was requested without an approval reference | Approve the SQL first |
 | RB-APPROVAL-002 | The SQL text no longer matches the hash that was approved | Review and approve the changed SQL again |
+| RB-APPROVAL-003 | Delivery requested for a report that was not approved, or whose content (spec, data or SQL) changed after approval | Review and approve the current report |
+
+## Verification and delivery
+
+| Code | Meaning | What to do |
+|---|---|---|
+| RB-VERIFY-001 | Agent D found a mismatch between the report and the data (missing column, wrong plotted value, untraceable number, wrong ranking claim, empty result with insights) | Read the failed checks; the visualizer retries up to `workflow.max_fix_loops` times, then the request escalates |
+| RB-VERIFY-002 | Delivery requested for a report that has not passed verification | Only verified reports can be delivered; fix and re-verify |
+| RB-DELIVERY-001 | Writing the PDF/CSV/XLSX failed | Check the exports directory (space, permissions) and the exception in the request log |
 
 ## Database
 

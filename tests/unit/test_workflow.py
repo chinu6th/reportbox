@@ -1,6 +1,7 @@
 """Authoring workflow (LangGraph) with a scripted LLM, fake retriever and in-memory database."""
 import json
 import re
+from pathlib import Path
 
 import pytest
 from langchain_core.messages import AIMessage
@@ -15,7 +16,7 @@ from src.observability import setup_logging
 from src.safety import Policy
 from src.workflow import ReportWorkflow
 from tests.conftest import read_jsonl
-from tests.fakes import FAKE_LLM, FakeAdapter, LocalClient
+from tests.fakes import FAKE_LLM, FakeAdapter, LocalClient, fake_profile
 
 GOOD_SQL = ("SELECT c.customer_id, SUM(f.aum_value) AS total_aum FROM public.fact_portfolio f "
             "JOIN public.dim_customer c ON c.customer_id = f.customer_id GROUP BY c.customer_id "
@@ -38,6 +39,16 @@ DRAFTS = {"drafts": [
     {"sql": ALT_SQL, "rationale": "cte form", "assumptions": []},
 ]}
 REPAIR = {"sql": "SELECT c.segment FROM public.dim_customer c", "rationale": "fixed column", "assumptions": []}
+# FakeAdapter rows: UHNW 12,000,000.50 and HNW 5,000,000.00 (2024-12-31)
+VIS_OK = {
+    "title": "AUM by segment", "summary": "UHNW holds the highest AUM at 12.0 million; total AUM is 17.0 million.",
+    "insights": [{"text": "HNW holds 5,000,000.", "claimed_values": [5000000]},
+                 {"text": "UHNW accounts for 70.6% of the total.", "claimed_values": [70.6]}],
+    "chart": {"type": "bar", "x": "segment", "y": ["aum"], "series": "", "aggregation": "none", "title": "AUM"},
+    "table_columns": ["segment", "aum"],
+}
+VIS_FABRICATED = dict(VIS_OK, summary="Total AUM is 99 million.")
+VIS_WRONG_TOP = dict(VIS_OK, summary="HNW holds the highest AUM.")
 
 
 def judge(user: str) -> dict:
@@ -111,7 +122,7 @@ def env(config_dir, edit_yaml, monkeypatch):
 
     def make(routes=None, *, evidence=None, adapter=None):
         defaults = {"interpret_request": INTERPRET_OK, "propose_mappings": MAPPINGS, "draft_sql": DRAFTS,
-                    "repair_sql": REPAIR, "judge_sql": judge}
+                    "repair_sql": REPAIR, "judge_sql": judge, "visualize_report": VIS_OK}
         defaults.update(routes or {})
         model = ScriptedModel(defaults)
         FAKE_LLM["model"] = model
@@ -127,7 +138,7 @@ def env(config_dir, edit_yaml, monkeypatch):
 
 def test_happy_path_pauses_for_sql_approval_then_executes(env, tmp_path):
     setup_logging()
-    workflow, model, adapter = env()
+    workflow, model, adapter = env(adapter=FakeAdapter(fake_profile(max_rows=50, preview_rows=2)))
     status = workflow.start("Top 10 customers by AUM")
     assert status.stage == "awaiting_sql_approval"
     payload = status.payload
@@ -145,17 +156,31 @@ def test_happy_path_pauses_for_sql_approval_then_executes(env, tmp_path):
     assert not any(cid.startswith("m2") for cid in candidates)
     assert model.tasks() == ["interpret_request", "propose_mappings", "draft_sql", "repair_sql", "judge_sql"]
 
-    done = workflow.resume(status.request_id, {"decision": "approve", "actor": "alice"})
-    assert done.stage == "executed" and done.done
-    assert done.state["result"]["row_count"] == 2
-    assert done.state["approval_ref"] == f"APR-{status.request_id}-1"
+    review = workflow.resume(status.request_id, {"decision": "approve", "actor": "alice"})
+    assert review.stage == "awaiting_report_approval" and not review.done
+    assert review.state["result"]["row_count"] == 2
+    assert review.state["approval_ref"] == f"APR-{status.request_id}-1"
     assert adapter.calls[-1]["op"] == "execute"
+    assert adapter.calls[-1]["max_rows"] > 2  # the report runs on the full dataset, not the preview
+    assert review.payload["verification"]["passed"], review.payload["verification"]["issues"]
+    assert review.payload["report"]["chart"]["type"] == "bar" and review.payload["chart_path"].endswith("chart_v1.png")
+
+    done = workflow.resume(status.request_id, {"decision": "approve", "actor": "bob"})
+    assert done.stage == "delivered" and done.done
+    formats = {f["format"]: f for f in done.state["deliverables"]}
+    assert set(formats) == {"pdf", "csv", "xlsx"}
+    assert all(Path(f["path"]).exists() and f["bytes"] > 0 for f in formats.values())
+    assert Path(formats["pdf"]["path"]).read_bytes().startswith(b"%PDF")
+    assert status.request_id in Path(formats["pdf"]["path"]).name
 
     audit = [r for r in read_jsonl(tmp_path / "audit" / "audit.jsonl") if r["request_id"] == status.request_id]
     events = [r["event"] for r in audit]
     assert events[:2] == ["request.received", "approval.sql.granted"] and "db.executed" in events
     granted = next(r for r in audit if r["event"] == "approval.sql.granted")
     assert granted["actor"] == "alice" and granted["sql_hash"] == sha256_text(GOOD_SQL)
+    assert events[-3:] == ["approval.report.granted", "delivery.exported", "request.closed"]
+    report_granted = next(r for r in audit if r["event"] == "approval.report.granted")
+    assert report_granted["actor"] == "bob" and report_granted["report_hash"] == review.payload["report_hash"]
 
     log = read_jsonl(tmp_path / "logs" / "requests" / f"{status.request_id}.jsonl")
     steps = [(line["step"], line["event"]) for line in log if line["event"] and line["event"].startswith("step.")]
@@ -264,7 +289,7 @@ def test_edit_requires_new_approval_and_invalid_edit_is_refused(env):
     assert not any(c["op"] == "execute" for c in adapter.calls)
 
     done = workflow.resume(status.request_id, "approve")
-    assert done.stage == "executed"
+    assert done.stage == "awaiting_report_approval"
     assert done.state["approval_ref"].endswith("-3")  # edit, edit, approve recorded
     assert "public.dim_customer" in adapter.calls[-1]["sql"]
 
@@ -308,3 +333,101 @@ def test_tot_scoring_helpers():
     assert evidence_coverage(["public.fact_portfolio.aum_value", "public.dim_customer.customer_id"], context) == 1.0
     assert evidence_coverage(["public.dim_product.issuer"], context) == 0.0
     assert evidence_coverage([], context) == 1.0
+
+
+# --------------------------------------------------------------------------- Phase 5: report, verification, delivery
+def to_report_review(workflow):
+    status = workflow.start("Top 10 customers by AUM")
+    return workflow.resume(status.request_id, {"decision": "approve", "actor": "alice"})
+
+
+def test_verifier_failure_loops_back_to_visualizer_with_issues(env):
+    workflow, model, _ = env({"visualize_report": [VIS_FABRICATED, VIS_OK]})
+    review = to_report_review(workflow)
+    assert review.stage == "awaiting_report_approval"
+    assert model.tasks().count("visualize_report") == 2
+    retry_prompt = [user for task, user in model.calls if task == "visualize_report"][1]
+    assert "numbers_traceable" in retry_prompt and "99 million" in retry_prompt  # the issue reached Agent C
+    assert review.state["fix_rounds"] == 1 and review.payload["verification"]["passed"]
+
+
+def test_wrong_top_entity_is_caught_and_escalates_after_fix_limit(env, monkeypatch, tmp_path):
+    monkeypatch.setenv("RB__SETTINGS__WORKFLOW__MAX_FIX_LOOPS", "1")
+    workflow, model, adapter = env({"visualize_report": VIS_WRONG_TOP})
+    review = to_report_review(workflow)
+    assert review.stage == "escalated"
+    assert "ranking_claims" in review.payload["reason"] and "HNW" in review.payload["reason"]
+    assert model.tasks().count("visualize_report") == 2  # first try + 1 fix
+    assert not (tmp_path / "exports").exists() or not list((tmp_path / "exports").rglob("*.pdf"))  # nothing delivered
+
+
+def test_report_reject_goes_back_to_visualizer_and_sql_reject_to_generator(env):
+    workflow, model, _ = env()
+    review = to_report_review(workflow)
+    first_hash = review.payload["report_hash"]
+    again = workflow.resume(review.request_id, {"decision": "reject", "comment": "Use a pie chart"})
+    assert again.stage == "awaiting_report_approval"
+    assert "Use a pie chart" in [u for t, u in model.calls if t == "visualize_report"][-1]
+    assert again.payload["report_hash"] == first_hash  # same spec, same data -> same fingerprint
+    assert again.payload["chart_path"].endswith("chart_v2.png")
+
+    back = workflow.resume(review.request_id, {"decision": "reject", "target": "sql", "comment": "wrong period"})
+    assert back.stage == "awaiting_sql_approval"
+    assert back.state.get("report") is None  # the old report is discarded
+    assert "wrong period" in [u for t, u in model.calls if t == "propose_mappings"][-1]
+
+
+def test_report_cancel_closes_without_delivery(env):
+    workflow, _, _ = env()
+    review = to_report_review(workflow)
+    done = workflow.resume(review.request_id, {"decision": "cancel"})
+    assert done.stage == "cancelled" and done.done and not done.state.get("deliverables")
+
+
+def test_pii_result_columns_are_masked_before_the_llm_and_exports(env):
+    rows = [{"name": "Alice Example", "aum": 3000000.0}, {"name": "Bob Example", "aum": 1000000.0}]
+    sql = "SELECT c.name, SUM(f.aum_value) AS aum FROM public.fact_portfolio f JOIN public.dim_customer c " \
+          "ON c.customer_id = f.customer_id GROUP BY c.name ORDER BY aum DESC LIMIT 10"
+    vis = {"title": "AUM by client", "summary": "Two clients hold 4.0 million in total.", "insights": [],
+           "chart": {"type": "bar", "x": "name", "y": ["aum"], "series": "", "aggregation": "none", "title": ""},
+           "table_columns": ["name", "aum"]}
+    workflow, model, _ = env({"draft_sql": {"drafts": [{"sql": sql, "rationale": "r", "assumptions": []}]},
+                              "visualize_report": vis}, adapter=FakeAdapter(rows=rows))
+    status = workflow.start("AUM by client")
+    assert status.payload["pii_output_columns"] == ["name"] and status.payload["pii_masking"] == "pseudonym"
+    review = workflow.resume(status.request_id, "approve")
+    assert review.state["masked_columns"] == ["name"]
+    names = [r["name"] for r in review.state["result"]["rows"]]
+    assert all(n.startswith("masked-") for n in names) and len(set(names)) == 2
+    llm_input = [u for t, u in model.calls if t == "visualize_report"][0]
+    assert "Alice" not in llm_input and "Bob" not in llm_input
+    done = workflow.resume(status.request_id, "approve")
+    csv_path = next(Path(f["path"]) for f in done.state["deliverables"] if f["format"] == "csv")
+    assert "Alice" not in csv_path.read_text(encoding="utf-8")
+
+
+def test_delivery_gate_blocks_a_tampered_report(env):
+    workflow, _, _ = env()
+    review = to_report_review(workflow)
+    config = workflow._cfg(review.request_id)
+    tampered = dict(review.state["result"], rows=[dict(r, aum=r["aum"] * 2) for r in review.state["result"]["rows"]])
+    # simulate the data changing after verification (e.g. a tampered checkpoint), then return to the review pause
+    workflow.graph.update_state(config, {"result": tampered}, as_node="verify")
+    workflow.graph.invoke(None, config)
+    assert workflow.status(review.request_id).stage == "awaiting_report_approval"
+    done = workflow.resume(review.request_id, "approve")
+    assert done.stage == "failed" and done.state["error_code"] == "RB-APPROVAL-003"
+    assert not done.state.get("deliverables")
+
+
+@pytest.mark.parametrize("text, proposed, expected", [
+    ("Monthly revenue trend for 2024", "table", None),   # the model guessed; the requester did not ask
+    ("Show revenue as a line chart", None, "line"),
+    ("Top 10 customers in a table", "bar", "table"),
+    ("pie or bar?", "pie", "pie"),
+    ("baseline values", "line", None),
+])
+def test_output_preference_only_when_requested(text, proposed, expected):
+    from src.agents.interpreter import requested_output
+
+    assert requested_output(text, proposed) == expected

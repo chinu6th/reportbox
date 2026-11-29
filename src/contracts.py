@@ -159,6 +159,7 @@ class ValidationResult(Contract):
     tables: list[str] = Field(default_factory=list)
     columns: list[str] = Field(default_factory=list)
     pii_columns: list[str] = Field(default_factory=list)
+    pii_output_columns: list[str] = Field(default_factory=list)  # result columns derived from PII columns
     parameters: list[str] = Field(default_factory=list)
     sql_hash: str
     dialect: str
@@ -222,6 +223,14 @@ class VerificationResult(Contract):
     passed: bool
     checks: list[VerificationCheck] = Field(default_factory=list)
     issues: list[str] = Field(default_factory=list)
+
+
+def report_hash(spec: dict, sql_hash: str, rows: list[dict]) -> str:
+    """Fingerprint of what a reviewer approves: the report spec, the SQL and the exact data."""
+    import json
+
+    payload = json.dumps({"spec": spec, "sql_hash": sql_hash, "rows": rows}, sort_keys=True, default=str)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 # --------------------------------------------------------------------------- freeze / PROD
@@ -335,3 +344,37 @@ class JudgeScores(Contract):
     """ToT soft scoring: semantic fit of each candidate to the requirement."""
 
     scores: list[JudgeScore]
+
+
+class InsightDraft(Contract):
+    text: str
+    claimed_values: list[float]
+
+
+class ChartDraft(Contract):
+    type: Literal["bar", "grouped_bar", "line", "pie", "table", "kpi"]
+    x: str
+    y: list[str]
+    series: str
+    aggregation: Literal["none", "sum", "avg", "count", "min", "max"]
+    title: str
+
+
+class VisualizerOutput(Contract):
+    """Agent C output: chart choice and narrative. Every number in the text goes into claimed_values."""
+
+    title: str
+    summary: str
+    insights: list[InsightDraft]
+    chart: ChartDraft
+    table_columns: list[str]
+
+    def to_spec(self) -> ReportSpec:
+        chart = self.chart
+        return ReportSpec(
+            title=self.title, summary=self.summary,
+            insights=[Insight(text=i.text, claimed_values=list(i.claimed_values)) for i in self.insights],
+            chart=ChartSpec(type=chart.type, x=chart.x or None, y=list(chart.y), series=chart.series or None,
+                            aggregation=chart.aggregation, title=chart.title),
+            table_columns=list(self.table_columns),
+        )

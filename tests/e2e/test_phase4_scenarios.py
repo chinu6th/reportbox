@@ -51,7 +51,8 @@ def run_to_approval_and_execute(workflow, request: str):
     assert status.stage == "awaiting_sql_approval", (status.stage, status.payload, status.state.get("message"))
     sql = status.payload["sql"]
     done = workflow.resume(status.request_id, {"decision": "approve", "actor": "e2e"})
-    assert done.stage == "executed", done.state.get("message")
+    # after execution the report is drafted and verified (Phase 5); the rows are what matter here
+    assert done.state.get("result"), (done.stage, done.state.get("message"))
     return sql, done.state["result"]["rows"]
 
 

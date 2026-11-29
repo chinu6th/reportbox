@@ -67,6 +67,12 @@ SQL_BALANCE = register("RB-SQL-009", "Balance aggregated across dates or row by 
 # --- Approval ----------------------------------------------------------------
 APPROVAL_MISSING = register("RB-APPROVAL-001", "Execution requested without SQL approval", "Approve the SQL before executing it.")
 APPROVAL_HASH = register("RB-APPROVAL-002", "SQL changed after approval", "Review and approve the changed SQL again.")
+APPROVAL_REPORT = register("RB-APPROVAL-003", "Report not approved, or changed after approval", "Review and approve the current report before delivery.")
+
+# --- Verification and delivery -----------------------------------------------------
+VERIFY_FAILED = register("RB-VERIFY-001", "Report does not match the data", "Read the failed checks; the visualizer retries, then the request escalates.")
+VERIFY_BLOCKED = register("RB-VERIFY-002", "Delivery blocked: report not verified", "Only reports that passed verification can be delivered.")
+DELIVERY_FAILED = register("RB-DELIVERY-001", "Report export failed", "Check the exports directory and the exception in the request log.")
 
 # --- Database ----------------------------------------------------------------
 DB_CONNECT = register("RB-DB-001", "Cannot connect to the database", "Check host, port, database, user and password.")

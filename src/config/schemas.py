@@ -138,10 +138,22 @@ class WorkflowConfig(_Strict):
     max_clarification_rounds: int = Field(3, ge=0)
     max_sql_rejections: int = Field(3, ge=0)
     max_fix_loops: int = Field(2, ge=0)
+    max_report_rejections: int = Field(3, ge=0)
 
 
 class VerifierConfig(_Strict):
     numeric_tolerance: float = Field(0.005, ge=0, le=0.1)
+
+
+class VisualizerConfig(_Strict):
+    sample_rows: int = Field(50, ge=1, le=500)  # data rows shown to the LLM (facts cover the rest)
+    max_insights: int = Field(5, ge=1, le=10)
+
+
+class DeliveryConfig(_Strict):
+    formats: list[Literal["pdf", "csv", "xlsx"]] = Field(default_factory=lambda: ["pdf", "csv", "xlsx"])
+    pdf_table_rows: int = Field(50, ge=1, le=1000)
+    chart_dpi: int = Field(150, ge=50, le=600)
 
 
 class McpConfig(_Strict):
@@ -161,6 +173,8 @@ class Settings(_Strict):
     tot: TotConfig = Field(default_factory=TotConfig)
     workflow: WorkflowConfig = Field(default_factory=WorkflowConfig)
     verifier: VerifierConfig = Field(default_factory=VerifierConfig)
+    visualizer: VisualizerConfig = Field(default_factory=VisualizerConfig)
+    delivery: DeliveryConfig = Field(default_factory=DeliveryConfig)
     mcp: McpConfig = Field(default_factory=McpConfig)
 
 

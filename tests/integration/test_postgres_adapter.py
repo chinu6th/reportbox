@@ -101,4 +101,4 @@ def test_service_end_to_end_on_real_data():
     result = service.execute(request_id="RB-TEST-PG", sql=sql, sql_hash=sha256_text(sql), approval_ref="APR-T")
     assert result.row_count == 10
     assert isinstance(result.rows[0]["aum"], float) and result.rows[0]["aum"] > 10_000_000
-    assert service.policy.version == load_policy().version == "pb-policy-2"
+    assert service.policy.version == load_policy().version == "pb-policy-3"

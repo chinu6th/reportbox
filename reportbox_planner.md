@@ -11,6 +11,7 @@
 > **How to use this file:** work through the phases in order. Each phase has tasks (checkboxes), the files it touches, and an **exit gate**. A phase is done only when its gate passes and the work is committed. Tick the boxes as you go, so this file always shows where the project stands.
 
 **Change log**
+- v0.9: **Phase 5 done.** Agent C (visualizer) and Agent D (deterministic verifier) are built, along with report approval, the delivery gate and PDF/CSV/XLSX exports. Result columns derived from PII are now masked before any report step (policy `pb-policy-3`). Live runs exposed wrong segment counts, number words escaping the checks, and tables chosen for rankings and trends. All were fixed deterministically. 229 offline tests and 33 db/live tests pass.
 - v0.8: **Phase 4 done.** Agents A and B, the Tree-of-Thought subgraph, and the LangGraph workflow with clarification, approval and escalation pauses are built, plus a CLI runner. Live tests exposed balance-aggregation errors, which led to the new deterministic gate `RB-SQL-009` (policy `pb-policy-2`) and stronger prompts. All 7 live scenarios pass.
 - v0.7: **Phase 3 done.** Document intake, curated knowledge base, offline versioned index builder, pinned read-only retriever, reranker and context builder are built. The real index uses OpenAI embeddings. Owner action: review `knowledge/private_banking/data_dictionary.yaml` and set `status: reviewed`.
 - v0.6: **Phase 2 done.** PostgreSQL adapter, sqlglot validator, data policy, guarded query service, MCP server and client, and gateway are built. The app now runs as the read-only `reportbox_reader` login. SQLAlchemy and httpx are no longer dependencies.
@@ -238,7 +239,7 @@ user: |
 - A unit test renders every prompt with sample variables and checks it declares an output schema that exists.
 - Changing a prompt means bumping its `version`; run the evaluation benchmark before adopting it.
 
-Prompt inventory: `interpreter.parse`, `interpreter.clarify`, `sql_generator.mapping`, `sql_generator.draft`, `sql_generator.repair`, `sql_judge.score`, `visualizer.spec`, `visualizer.narrative`.
+Prompt inventory: `interpreter.parse`, `sql_generator.mapping`, `sql_generator.draft`, `sql_generator.repair`, `sql_judge.score`, `visualizer.spec`. (Built differently from the first draft: clarification questions come from `interpreter.parse` itself, and `visualizer.spec` returns chart and narrative in one call, so Agent D checks them together.)
 
 ### 5.4 Offline RAG index (P4) — `src/rag/`
 
@@ -511,13 +512,44 @@ Sizes: **S** ≈ less than 1 day, **M** ≈ 1–2 days, **L** ≈ 3+ days. No da
 
 **Exit gate:** ✅ 199 tests pass: 192 offline/`db` + 7 live `llm` scenarios (`tests/e2e/test_phase4_scenarios.py`, run twice green) with real OpenAI `gpt-4o-mini`, the real index, MCP and PostgreSQL. Scenarios 1–4 reach approval and, once approved, their results match the gold sample queries; scenario 5 asks for clarification; scenario 6 escalates naming the undefined metric; scenario 8 (write) is refused. Scenario 4 was correct 5/5 in a repeat run after the prompt and gate fixes. All model choices are in `config/llm.yaml`: no code change needed to switch.
 
-### Phase 5 — Agents C and D, delivery (M)
-- [ ] `agents/visualizer.py` (C): `ReportSpec` with `claimed_values` for every numeric claim
-- [ ] `agents/verifier.py` (D), deterministic: axes exist; recomputed aggregates match plotted values; every number in text matches a recomputed value (tolerance from config); row count/ordering/top-N; no insight from empty results
-- [ ] Graph: execute → visualize → verify → fix loop → approve_report `interrupt` → deliver
-- [ ] `reporting/charts.py`, `pdf.py` (title, request, summary, chart, table, SQL appendix, provenance: request_id, sql_hash, adapter, index version, prompt versions, approvers), `exports.py` (unique filenames)
+### Phase 5 — Agents C and D, delivery (M) — ✅ DONE 2026-11-29
+- [x] `agents/visualizer.py` (C), prompt `visualizer.spec`:
+  - The LLM receives computed facts, a row sample and any verifier or reviewer feedback. It returns `ReportSpec`, with `claimed_values` for every number in an insight.
+  - Deterministic rule: a table is kept only when the requester asked for one or no chart fits. Otherwise the result becomes a bar chart, or a line chart for time.
+- [x] `agents/verifier.py` (D) wraps `reporting/verify.py`, which is deterministic and reusable by the PROD runtime. It runs 11 checks:
+  - **Data:** dataset complete (not truncated); no insights from an empty result.
+  - **Chart:** referenced columns exist and y is numeric; chart shape fits the type, including no repeated x without an aggregation; plotted values equal an independent pandas recomputation.
+  - **Requirement:** row limit; ordering.
+  - **Text:** every number in the text traces to the data, including digits, units, percentages and number words; claimed values trace to the data; "highest/lowest" names the real entity; a value stated next to an entity belongs to that entity.
+  - Tolerance is `verifier.numeric_tolerance`. Counts must equal the real rows per category.
+- [x] Graph: execute (full dataset, PII-derived result columns masked) → visualize → verify → fix loop (`max_fix_loops`, then escalate) → **approve_report interrupt**.
+  - Reject with target "report" goes back to Agent C with the comment.
+  - Reject with target "sql" goes back to Agent B with feedback.
+  - Report rejections are limited by `max_report_rejections`.
+  - Approve leads to deliver.
+- [x] Delivery gate (`reporting/exports.py`). Delivery requires all of:
+  - the report passed verification;
+  - the last SQL approval hash equals the SQL hash;
+  - the report approval hash equals the fingerprint of the exact spec, SQL hash and rows.
 
-**Exit gate:** injected mismatches (wrong total, wrong top-1, missing column, fabricated number) are caught and block delivery; a PDF is produced for scenario 1.
+  Otherwise delivery stops with `RB-VERIFY-002`, `RB-APPROVAL-001`, `RB-APPROVAL-002` or `RB-APPROVAL-003`.
+- [x] `reporting/charts.py`: bar, grouped bar, line, pie and KPI charts via matplotlib. It returns the plotted values.
+- [x] `reporting/pdf.py`: title, request, summary, insights, chart, table, verification checklist, SQL appendix, and provenance (request id, SQL hash, report hash, adapter, index version, policy, prompt versions, models, approvers).
+- [x] `reporting/exports.py`: CSV/XLSX, unique file names in `exports/<app>/<request_id>/`, with a SHA-256 per file in the audit.
+- [x] PII:
+  - The validator traces result columns back to PII source columns with sqlglot lineage (`pii_output_columns`).
+  - Those columns are masked (`pii_masking: pseudonym | redact | none`) before Agent C, the chart and the exports.
+  - Policy is now `pb-policy-3`.
+- [x] Fixed a latent import cycle (safety ↔ db). New architecture rule: `src/reporting` imports no LLM, RAG, agent or workflow code.
+- [x] CLI shows the report review (checks, chart file) and accepts approve / reject / reject sql / cancel. `--auto-approve` approves both.
+
+**Exit gate:** ✅
+- Unit tests inject mismatches. Each of these is caught: wrong total, wrong top-1, missing column, fabricated number, value attributed to the wrong entity, tampered plotted values, insights on an empty result, truncated data, row limit, ordering, wrong category count, and wrong number word.
+- A tampered checkpoint (data changed after verification) is blocked at delivery with `RB-APPROVAL-003`.
+- Live: scenario 1 (bar chart) and scenario 2 (line chart, 12 points) run end to end with real OpenAI, MCP and PostgreSQL. Both approvals are given and the PDF, CSV and XLSX are delivered. The PDF carries provenance.
+- The full db/live suite (33 tests) passes.
+
+*Known limitation:* gpt-4o-mini still adds commentary clauses without numbers ("indicating a concentration of wealth"). The verifier checks numbers and entities, not tone, so the human report approval is the control for wording.
 
 ### Phase 6 — Freeze and PROD runtime, no LLM (M)
 - [ ] `reporting/freeze.py`: immutable `reports/<app>/<report_id>/<version>/definition.yaml` (see `ReportDefinition`)

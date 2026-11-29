@@ -62,10 +62,20 @@ tot:
 workflow:
   max_clarification_rounds: 3
   max_sql_rejections: 3     # SQL rejected by the reviewer this many times -> escalate
-  max_fix_loops: 2
+  max_fix_loops: 2          # report failed verification -> back to the visualizer this many times, then escalate
+  max_report_rejections: 3  # report rejected by the reviewer this many times -> escalate
 
-verifier:
-  numeric_tolerance: 0.005  # 0.5 %
+verifier:                   # Agent D (deterministic, no LLM)
+  numeric_tolerance: 0.005  # 0.5 % relative; rounded numbers in text also match within their displayed precision
+
+visualizer:                 # Agent C
+  sample_rows: 50           # data rows shown to the LLM; computed facts cover the whole dataset
+  max_insights: 5
+
+delivery:
+  formats: [pdf, csv, xlsx] # written to exports/<app>/<request_id>/ after the report is approved
+  pdf_table_rows: 50        # rows printed in the PDF table (the CSV/XLSX hold all rows)
+  chart_dpi: 150
 
 mcp:                        # ReportBox MCP database server (the only execution path in DEV/UAT)
   transport: stdio

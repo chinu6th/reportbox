@@ -40,6 +40,18 @@ class WorkflowState(TypedDict, total=False):
     approval_ref: str
 
     result: dict
+    masked_columns: list[str]
+
+    report: dict                 # ReportSpec (Agent C)
+    plotted: dict                # values actually drawn on the chart
+    chart_path: str
+    verification: dict           # VerificationResult (Agent D)
+    report_hash: str
+    report_feedback: str
+    fix_rounds: int
+    report_rejections: int
+    deliverables: list[dict]
+
     decision: str
     escalation: str
     status: str
@@ -50,6 +62,7 @@ class WorkflowState(TypedDict, total=False):
 STAGES = {
     "clarification": "awaiting_clarification",
     "sql_approval": "awaiting_sql_approval",
+    "report_approval": "awaiting_report_approval",
     "escalation": "escalated",
 }
 
@@ -67,4 +80,4 @@ class WorkflowStatus:
 
     @property
     def done(self) -> bool:
-        return self.payload is None and self.stage in {"executed", "refused", "cancelled", "failed"}
+        return self.payload is None and self.stage in {"delivered", "refused", "cancelled", "failed"}

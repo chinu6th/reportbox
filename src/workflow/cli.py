@@ -3,7 +3,8 @@
     python -m src.workflow.cli "Top 10 customers by AUM at the end of 2024"
     python -m src.workflow.cli --auto-approve "Monthly revenue trend for 2024"
 
-At each pause you answer clarifications, approve/edit/reject SQL, or rephrase/cancel.
+At each pause you answer clarifications, approve/edit/reject the SQL, approve/reject the verified
+report, or rephrase/cancel. --auto-approve approves both the SQL and the report.
 """
 from __future__ import annotations
 
@@ -25,18 +26,36 @@ def _show(status) -> None:
         print(payload["sql"])
         print(f"  score {payload.get('score')} {payload.get('soft_scores')}")
         print(f"  tables {payload.get('tables')}  pii {payload.get('pii_columns')}")
+        if payload.get("pii_output_columns"):
+            print(f"  result columns masked in the report ({payload.get('pii_masking')}): {payload['pii_output_columns']}")
         for assumption in payload.get("assumptions", []):
             print(f"  assumption: {assumption}")
         for alt in payload.get("alternatives", []):
             print(f"  alternative {alt['candidate_id']} (score {alt['score']})")
         if payload.get("note"):
             print(f"  NOTE: {payload['note']}")
+    elif status.stage == "awaiting_report_approval":
+        report = payload["report"]
+        print(f"  {report['title']}")
+        print(f"  {report['summary']}")
+        for insight in report["insights"]:
+            print(f"  - {insight['text']}")
+        chart = report["chart"]
+        print(f"  chart: {chart['type']} x={chart['x']} y={chart['y']} ({chart['aggregation']})  file: {payload.get('chart_path') or '-'}")
+        for check in payload["verification"]["checks"]:
+            print(f"  [{'PASS' if check['passed'] else 'FAIL'}] {check['name']}: {check['detail']}")
+        print(f"  {payload['row_count']} rows; masked: {payload.get('masked_columns') or 'none'}")
+        if payload.get("note"):
+            print(f"  NOTE: {payload['note']}")
     elif status.stage == "escalated":
         print(f"  {payload.get('reason')}")
     else:
-        print(f"  {status.state.get('message', '')}")
+        if not status.state.get("deliverables"):
+            print(f"  {status.state.get('message', '')}")
+        for item in status.state.get("deliverables") or []:
+            print(f"  {item['format']}: {item['path']}")
         result = status.state.get("result")
-        if result:
+        if result and not status.state.get("deliverables"):
             print(f"  columns: {result['columns']}")
             for row in result["rows"][:15]:
                 print(f"  {json.dumps(row, default=str)}")
@@ -57,7 +76,7 @@ def ask(prompt: str) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run the ReportBox authoring workflow interactively.")
     parser.add_argument("request", help="business reporting request")
-    parser.add_argument("--auto-approve", action="store_true", help="approve the selected SQL without asking")
+    parser.add_argument("--auto-approve", action="store_true", help="approve the SQL and the verified report without asking")
     args = parser.parse_args(argv)
     setup_logging()
     workflow = ReportWorkflow()
@@ -78,6 +97,16 @@ def main(argv: list[str] | None = None) -> int:
                         response = {"decision": "reject", "comment": ask("why> ")}
                     elif choice.startswith("choose"):
                         response = {"decision": "choose", "candidate_id": choice.split()[-1]}
+                    else:
+                        response = {"decision": choice or "approve"}
+            elif status.stage == "awaiting_report_approval":
+                if args.auto_approve:
+                    response = {"decision": "approve", "actor": "cli-auto"}
+                else:
+                    choice = ask("approve / reject / reject sql / cancel> ").strip().lower()
+                    if choice.startswith("reject"):
+                        target = "sql" if "sql" in choice else "report"
+                        response = {"decision": "reject", "target": target, "comment": ask("why> ")}
                     else:
                         response = {"decision": choice or "approve"}
             else:

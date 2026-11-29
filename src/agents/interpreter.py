@@ -19,6 +19,15 @@ WRITE_PATTERN = re.compile(
     r"update\s+[\w.]+\s+set|grant\s+\w+|revoke\s+\w+)", re.IGNORECASE,
 )
 
+# A presentation preference counts only when the requester named one; otherwise Agent C chooses.
+OUTPUT_WORDS = {"table": r"\btables?\b|\btabular\b", "bar": r"\bbars?\b|\bcolumn chart\b",
+                "line": r"\bline\b", "pie": r"\bpie\b", "kpi": r"\bkpi\b|\bsingle (number|figure)\b"}
+
+
+def requested_output(text: str, proposed: str | None) -> str | None:
+    named = [kind for kind, pattern in OUTPUT_WORDS.items() if re.search(pattern, text, re.IGNORECASE)]
+    return proposed if proposed in named else (named[0] if len(named) == 1 else None)
+
 
 def format_evidence(evidence: list[Evidence]) -> str:
     return "\n\n".join(f"[{e.source_id}]\n{e.text}" for e in evidence) or "(no evidence retrieved)"
@@ -60,7 +69,7 @@ def interpret(
         time_scope=TimeScope(description=out.time_scope) if out.time_scope else None,
         sort=out.sort,
         limit=out.limit if out.limit and out.limit > 0 else None,
-        output=out.output,
+        output=requested_output(" ".join([request_text, *clarifications.values()]), out.output),
         ambiguities=ambiguities,
         clarifications=clarifications,
         source="document" if source == "document" else "prompt",

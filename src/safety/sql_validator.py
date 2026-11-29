@@ -15,16 +15,17 @@ exact SQL text by its SHA-256 hash.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 import sqlglot
 from sqlglot import exp
-from sqlglot.errors import OptimizeError, ParseError
+from sqlglot.errors import OptimizeError, ParseError, SqlglotError
+from sqlglot.lineage import lineage
 from sqlglot.optimizer.qualify import qualify
 from sqlglot.optimizer.scope import traverse_scope
 from sqlglot.schema import MappingSchema
 
 from ..contracts import ValidationResult, sha256_text
-from ..db.adapters.base import Catalog
 from ..observability.errors import (
     SQL_COLUMN,
     SQL_FORBIDDEN,
@@ -37,6 +38,9 @@ from ..observability.errors import (
     SQL_TABLE,
 )
 from .policy import Policy
+
+if TYPE_CHECKING:  # importing src.db here would create an import cycle (db.gateway imports safety)
+    from ..db.adapters.base import Catalog
 
 _FORBIDDEN_NAMES = [
     "Insert", "Update", "Delete", "Merge", "Create", "Drop", "Alter", "AlterTable", "TruncateTable",
@@ -122,12 +126,30 @@ def _balance_findings(qualified: exp.Expression, policy: Policy) -> list[str]:
     return findings
 
 
+def _pii_outputs(qualified: exp.Expression, schema: MappingSchema, dialect: str, policy: Policy) -> list[str]:
+    """Result columns whose value derives from a PII column (traced through CTEs, subqueries and UNION)."""
+    outputs = list(qualified.named_selects)
+    flagged: list[str] = []
+    for name in outputs:
+        try:
+            node = lineage(name, qualified, schema=schema, dialect=dialect)
+        except (SqlglotError, KeyError, ValueError):
+            return outputs  # cannot trace: treat every output as personal data (fail closed)
+        for leaf in node.walk():
+            source = leaf.source
+            if isinstance(source, exp.Table) and policy.is_pii(f"{source.db}.{source.name}.{leaf.name.split('.')[-1]}"):
+                flagged.append(name)
+                break
+    return flagged
+
+
 def validate_sql(sql: str, catalog: Catalog, *, dialect: str, max_rows: int, policy: Policy) -> ValidatedSQL:
     codes: list[str] = []
     messages: list[str] = []
     tables_used: list[str] = []
     columns_used: list[str] = []
     pii: list[str] = []
+    pii_outputs: list[str] = []
     parameters: list[str] = []
 
     def fail(code: str, message: str) -> None:
@@ -143,6 +165,7 @@ def validate_sql(sql: str, catalog: Catalog, *, dialect: str, max_rows: int, pol
             tables=sorted(set(tables_used)),
             columns=sorted(set(columns_used)),
             pii_columns=sorted(set(pii)),
+            pii_output_columns=pii_outputs,
             parameters=parameters,
             sql_hash=sha256_text(sql or ""),
             dialect=dialect,
@@ -234,11 +257,12 @@ def validate_sql(sql: str, catalog: Catalog, *, dialect: str, max_rows: int, pol
         return finish()
 
     # 6. columns -----------------------------------------------------------------
+    schema = MappingSchema(catalog.sqlglot_mapping(), dialect=dialect)
     try:
         qualified = qualify(
             working.copy(),
             dialect=dialect,
-            schema=MappingSchema(catalog.sqlglot_mapping(), dialect=dialect),
+            schema=schema,
             validate_qualify_columns=True,
             quote_identifiers=False,
         )
@@ -259,6 +283,8 @@ def validate_sql(sql: str, catalog: Catalog, *, dialect: str, max_rows: int, pol
             pii.append(column)
     if codes:
         return finish()
+    if pii:
+        pii_outputs.extend(_pii_outputs(qualified, schema, dialect, policy))
 
     # 8. metric semantics: balances ---------------------------------------------------
     if policy.balance_columns:

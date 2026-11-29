@@ -1,7 +1,8 @@
 """Application data policy, loaded from the app's ``policy_file`` (e.g. knowledge/<app>/policy.yaml).
 
 - ``denied_columns``: never allowed in a query (validation fails with RB-SQL-008)
-- ``pii_columns``: allowed, but recorded on the validation result so reports can mask them
+- ``pii_columns``: allowed, but recorded on the validation result; result columns derived from
+  them are masked before any report step (LLM, chart, exports) according to ``pii_masking``
 - ``denied_functions``: extra functions blocked on top of the built-in per-dialect list
 - ``balance_columns`` / ``snapshot_columns``: metric semantics enforced by the validator
   (a balance may only be summed within one snapshot date and must not be averaged row by row)
@@ -9,7 +10,7 @@ Columns are written ``table.column`` or ``schema.table.column``.
 """
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -30,6 +31,8 @@ class Policy(BaseModel):
     # and must be totalled per snapshot before averaging. Snapshot columns identify one date.
     balance_columns: list[str] = Field(default_factory=list)
     snapshot_columns: list[str] = Field(default_factory=list)
+    # How PII result values appear in reports: pseudonym (stable token per value), redact, or none.
+    pii_masking: Literal["pseudonym", "redact", "none"] = "pseudonym"
 
     @staticmethod
     def _matches(rules: list[str], qualified: str) -> bool:

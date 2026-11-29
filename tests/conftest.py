@@ -23,6 +23,7 @@ def isolated_runtime(tmp_path, monkeypatch):
 
     monkeypatch.setenv("RB__SETTINGS__PATHS__LOGS_DIR", str(tmp_path / "logs"))
     monkeypatch.setenv("RB__SETTINGS__PATHS__AUDIT_DIR", str(tmp_path / "audit"))
+    monkeypatch.setenv("RB__SETTINGS__PATHS__EXPORTS_DIR", str(tmp_path / "exports"))
     monkeypatch.setenv("RB__SETTINGS__LOGGING__CONSOLE", "false")
     reset_config()
     reset_logging()

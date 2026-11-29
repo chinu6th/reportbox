@@ -2,15 +2,17 @@
 # Read by src/safety/policy.py; enforced by the SQL validator (before approval and again in the MCP server).
 # Bump `version` on every change; it is recorded on every validation result and audit event.
 
-version: pb-policy-2
+version: pb-policy-3
 
 # Never allowed in a query (validation fails with RB-SQL-008). None for now.
 denied_columns: []
 
-# Allowed, but flagged on the validation result so reports can mask them (Phase 5).
+# Allowed in queries, but flagged on the validation result. Result columns derived from them are
+# masked before the report is built (the LLM, chart, PDF, CSV and XLSX never see the real values).
 pii_columns:
   - dim_customer.name
   - dim_relationship_manager.name
+pii_masking: pseudonym      # pseudonym (stable token per value) | redact | none
 
 # Extra functions to block on top of the built-in PostgreSQL denylist.
 denied_functions: []

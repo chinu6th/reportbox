@@ -11,43 +11,54 @@
       approve_sql (interrupt: approve / edit / choose / reject / cancel)
         │  edit/choose → validate → approve_sql again;  reject → generate_sql (with feedback)
         ▼
-      execute (MCP; server re-checks approval, hash and validation) ─► END
-                                    (Phase 5 continues: visualize → verify → approve report)
+      execute (MCP; server re-checks approval, hash and validation; PII result columns masked)
+        ▼
+      visualize (Agent C: chart + narrative) ◄─┐
+        ▼                                      │ failed checks as feedback (max workflow.max_fix_loops)
+      verify (Agent D, deterministic) ─────────┘ ──(still failing)─► escalate
+        ▼
+      approve_report (interrupt: approve / reject [report → visualize, sql → generate_sql] / cancel)
+        ▼
+      deliver (gate: verified + SQL approval hash + report approval hash) ─► PDF / CSV / XLSX ─► END
 
 Every node is wrapped in @step (duration + error code in the logs); approvals and
 refusals are audited. Short-term memory is the checkpointed state per request_id.
 """
 from __future__ import annotations
 
-import re
-from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
-from ..agents import interpret
+from ..agents import interpret, verify, visualize
 from ..agents.sql_generator import SQLGeneratorAgent, clean_sql
 from ..audit import audit_event
 from ..config import get_config
 from ..contracts import (
     Approval,
-    Evidence,
     QueryResult,
+    ReportSpec,
     Requirement,
     RunMetadata,
     SQLCandidate,
     SQLContext,
+    VerificationResult,
+    report_hash,
 )
 from ..observability import Event, ReportBoxError, log_event, new_request_id, request_context, step
 from ..rag import build_context, render_context
+from ..reporting import ReportPackage, deliver, mask_rows, render_chart
 from .state import STAGES, WorkflowState, WorkflowStatus
 from .tot import TreeOfThought
 
-LLM_AGENTS = ("interpreter", "sql_generator", "sql_judge")
+LLM_AGENTS = ("interpreter", "sql_generator", "sql_judge", "visualizer")
 WORKFLOW_PROMPTS = ("interpreter.parse", "sql_generator.mapping", "sql_generator.draft",
-                    "sql_generator.repair", "sql_judge.score")
+                    "sql_generator.repair", "sql_judge.score", "visualizer.spec")
+REPORT_RESET = {"report": None, "plotted": None, "chart_path": "", "verification": None, "report_hash": "",
+                "report_feedback": "", "fix_rounds": 0}
 
 
 def _dump(items: list[Any]) -> list[dict]:
@@ -56,12 +67,14 @@ def _dump(items: list[Any]) -> list[dict]:
 
 class ReportWorkflow:
     def __init__(self, *, retriever: Any = None, gateway: Any = None, agent: SQLGeneratorAgent | None = None,
-                 interpreter_llm: Any = None, checkpointer: Any = None, config: Any = None) -> None:
+                 interpreter_llm: Any = None, visualizer_llm: Any = None, checkpointer: Any = None,
+                 config: Any = None) -> None:
         self.config = config or get_config()
         self._retriever = retriever
         self._gateway = gateway
         self._agent = agent
         self._interpreter_llm = interpreter_llm
+        self._visualizer_llm = visualizer_llm
         self.graph = self._build().compile(checkpointer=checkpointer or MemorySaver())
 
     # ----------------------------------------------------------------- dependencies (lazy)
@@ -87,7 +100,8 @@ class ReportWorkflow:
     # ----------------------------------------------------------------- graph
     def _build(self) -> StateGraph:
         graph = StateGraph(WorkflowState)
-        for name in ("interpret", "clarify", "refuse", "ground", "generate_sql", "approve_sql", "execute", "escalate"):
+        for name in ("interpret", "clarify", "refuse", "ground", "generate_sql", "approve_sql", "execute",
+                     "visualize", "verify", "approve_report", "deliver", "escalate"):
             graph.add_node(name, getattr(self, f"_node_{name}"))
         graph.add_edge(START, "interpret")
         route = lambda state: state["decision"]  # noqa: E731
@@ -97,7 +111,12 @@ class ReportWorkflow:
         graph.add_conditional_edges("ground", route, ["clarify", "escalate", "generate_sql"])
         graph.add_conditional_edges("generate_sql", route, ["approve_sql", "escalate"])
         graph.add_conditional_edges("approve_sql", route, ["approve_sql", "generate_sql", "execute", "escalate", END])
-        graph.add_edge("execute", END)
+        graph.add_conditional_edges("execute", route, ["visualize", END])
+        graph.add_conditional_edges("visualize", route, ["verify", "escalate"])
+        graph.add_conditional_edges("verify", route, ["visualize", "approve_report", "escalate"])
+        graph.add_conditional_edges("approve_report", route,
+                                    ["approve_report", "visualize", "generate_sql", "deliver", "escalate", END])
+        graph.add_edge("deliver", END)
         graph.add_conditional_edges("escalate", route, ["interpret", END])
         return graph
 
@@ -221,6 +240,8 @@ class ReportWorkflow:
             "soft_scores": selected.soft_scores,
             "tables": validation.get("tables", []),
             "pii_columns": validation.get("pii_columns", []),
+            "pii_output_columns": validation.get("pii_output_columns", []),
+            "pii_masking": self.gateway.policy.pii_masking,
             "alternatives": [{"candidate_id": a["candidate_id"], "sql": a["sql"], "score": a["total_score"]}
                              for a in state.get("alternatives", [])],
             "note": state.get("approval_note", ""),
@@ -293,7 +314,8 @@ class ReportWorkflow:
                 return {"decision": "escalate", "approvals": approvals, "rejection_rounds": rounds,
                         "escalation": f"The SQL was rejected {rounds} times. Please rephrase or clarify the request."}
             feedback = "\n".join(filter(None, [state.get("feedback", ""), f"Rejected SQL:\n{selected.sql}\nReason: {comment}"]))
-            return {"decision": "generate_sql", "approvals": approvals, "rejection_rounds": rounds, "feedback": feedback}
+            return {"decision": "generate_sql", "approvals": approvals, "rejection_rounds": rounds, "feedback": feedback,
+                    **REPORT_RESET}
 
         if decision == "cancel":
             record("reject", selected.sql_hash)
@@ -309,13 +331,168 @@ class ReportWorkflow:
         try:
             result: QueryResult = self.gateway.execute(
                 sql=selected.sql, sql_hash=selected.sql_hash, approval_ref=state["approval_ref"],
-                max_rows=self.gateway.profile.preview_rows,
+                max_rows=self.gateway.profile.max_rows,  # the report needs the full dataset, not a preview
             )
         except ReportBoxError as error:
-            return {"status": "failed", "error_code": error.code,
+            return {"decision": END, "status": "failed", "error_code": error.code,
                     "message": f"Execution failed: [{error.code}] {error.message}"}
-        return {"status": "executed", "result": result.model_dump(mode="json"),
+        data = result.model_dump(mode="json")
+        policy = self.gateway.policy
+        masked = state.get("validations", {}).get(selected.candidate_id, {}).get("pii_output_columns", [])
+        masked = [c for c in masked if c in result.columns] if policy.pii_masking != "none" else []
+        data["rows"] = mask_rows(data["rows"], masked, policy.pii_masking)
+        return {"decision": "visualize", "status": "executed", "result": data, "masked_columns": masked,
+                "fix_rounds": 0, "report_feedback": "",
                 "message": f"{result.row_count} rows{' (truncated)' if result.truncated else ''}"}
+
+    def _work_dir(self, state: WorkflowState) -> Path:
+        return self.config.path(self.config.settings.paths.exports_dir) / state["app_id"] / state["request_id"]
+
+    @step("visualize", agent="visualizer")
+    def _node_visualize(self, state: WorkflowState) -> dict:
+        settings = self.config.settings
+        requirement = Requirement.model_validate(state["requirement"])
+        try:
+            spec = visualize(requirement, state["result"], app_name=self.config.app.display_name,
+                             feedback=state.get("report_feedback", ""), sample_rows=settings.visualizer.sample_rows,
+                             max_insights=settings.visualizer.max_insights, llm=self._visualizer_llm)
+        except ReportBoxError as error:
+            return {"decision": "escalate", "error_code": error.code,
+                    "escalation": f"Report drafting failed: [{error.code}] {error.message}"}
+        version = state.get("fix_rounds", 0) + state.get("report_rejections", 0) + 1
+        try:
+            path, plotted = render_chart(spec.chart, state["result"]["rows"],
+                                         self._work_dir(state) / f"chart_v{version}.png",
+                                         dpi=settings.delivery.chart_dpi)
+        except (KeyError, ValueError, TypeError, IndexError) as error:  # a bad spec must not crash; D reports it
+            path, plotted = None, {}
+            log_event(Event.VISUALIZER_COMPLETED, f"chart not drawn: {error}", outcome="warn")
+        return {"decision": "verify", "report": spec.model_dump(mode="json"), "plotted": plotted,
+                "chart_path": str(path) if path else ""}
+
+    @step("verify")
+    def _node_verify(self, state: WorkflowState) -> dict:
+        spec = ReportSpec.model_validate(state["report"])
+        requirement = Requirement.model_validate(state["requirement"])
+        context = " ".join([state["request_text"], *state.get("clarifications", {}).values()])
+        verifier = self.config.settings.verifier
+        outcome: VerificationResult = verify(
+            spec, state["result"], plotted=state.get("plotted") or {}, requirement=requirement,
+            context_text=context, tolerance=verifier.numeric_tolerance,
+        )
+        update: dict[str, Any] = {"verification": outcome.model_dump(mode="json")}
+        if outcome.passed:
+            update.update(decision="approve_report", report_feedback="", approval_note="",
+                          report_hash=report_hash(state["report"], state["selected"]["sql_hash"],
+                                                  state["result"]["rows"]))
+            return update
+        rounds = state.get("fix_rounds", 0)
+        if rounds < self.config.settings.workflow.max_fix_loops:
+            feedback = "The verifier rejected the previous version:\n- " + "\n- ".join(outcome.issues)
+            update.update(decision="visualize", fix_rounds=rounds + 1, report_feedback=feedback)
+        else:
+            update.update(decision="escalate",
+                          escalation=f"The report still fails verification after {rounds} fix attempt(s): "
+                                     + "; ".join(outcome.issues))
+        return update
+
+    def _report_payload(self, state: WorkflowState) -> dict:
+        result = state["result"]
+        return {
+            "kind": "report_approval",
+            "report": state["report"],
+            "report_hash": state["report_hash"],
+            "verification": state["verification"],
+            "chart_path": state.get("chart_path", ""),
+            "columns": result["columns"],
+            "preview_rows": result["rows"][:20],
+            "row_count": result["row_count"],
+            "masked_columns": state.get("masked_columns", []),
+            "sql": state["selected"]["sql"],
+            "note": state.get("approval_note", ""),
+        }
+
+    @step("approve_report")
+    def _node_approve_report(self, state: WorkflowState) -> dict:
+        response = interrupt(self._report_payload(state))
+        if isinstance(response, str):
+            response = {"decision": response}
+        decision = str(response.get("decision", "")).lower()
+        actor = str(response.get("actor", "requester"))
+        comment = str(response.get("comment", ""))
+        approvals = list(state.get("approvals", []))
+        digest = state["report_hash"]
+        limits = self.config.settings.workflow
+
+        if decision == "approve":
+            approvals.append(Approval(kind="report", actor=actor, decision="approve", comment=comment,
+                                      artifact_hash=digest).model_dump(mode="json"))
+            audit_event(Event.APPROVAL_REPORT_GRANTED, actor=actor, report_hash=digest,
+                        sql_hash=state["selected"]["sql_hash"], comment=comment,
+                        checks=len(state["verification"]["checks"]))
+            log_event(Event.APPROVAL_REPORT_GRANTED, f"report approved by {actor}", report_hash=digest[:12])
+            return {"decision": "deliver", "approvals": approvals, "approval_note": ""}
+
+        if decision == "reject":
+            target = str(response.get("target", "report")).lower()
+            approvals.append(Approval(kind="report", actor=actor, decision="reject", comment=comment,
+                                      artifact_hash=digest).model_dump(mode="json"))
+            audit_event(Event.APPROVAL_REPORT_REJECTED, actor=actor, report_hash=digest, target=target, comment=comment)
+            log_event(Event.APPROVAL_REPORT_REJECTED, f"report rejected by {actor} ({target}): {comment[:200]}",
+                      outcome="warn")
+            if target == "sql":  # the data itself is wrong: regenerate the SQL with the comment as feedback
+                rounds = state.get("rejection_rounds", 0) + 1
+                if rounds > limits.max_sql_rejections:
+                    return {"decision": "escalate", "approvals": approvals, "rejection_rounds": rounds,
+                            "escalation": f"The SQL/data was rejected {rounds} times. Please rephrase the request."}
+                feedback = "\n".join(filter(None, [
+                    state.get("feedback", ""),
+                    f"Rejected SQL (at report review):\n{state['selected']['sql']}\nReason: {comment}"]))
+                return {"decision": "generate_sql", "approvals": approvals, "rejection_rounds": rounds,
+                        "feedback": feedback, **REPORT_RESET}
+            rejections = state.get("report_rejections", 0) + 1
+            if rejections > limits.max_report_rejections:
+                return {"decision": "escalate", "approvals": approvals, "report_rejections": rejections,
+                        "escalation": f"The report was rejected {rejections} times. Please rephrase the request."}
+            return {"decision": "visualize", "approvals": approvals, "report_rejections": rejections,
+                    "fix_rounds": 0, "report_feedback": f"The reviewer rejected the previous version: {comment}"}
+
+        if decision == "cancel":
+            log_event(Event.REQUEST_CLOSED, f"cancelled by {actor} at report review", outcome="warn",
+                      status="cancelled")
+            return {"decision": END, "status": "cancelled", "message": "Cancelled by the reviewer."}
+
+        return {"decision": "approve_report",
+                "approval_note": f"Unknown decision '{decision}'. Use approve, reject (target report|sql) or cancel."}
+
+    @step("deliver")
+    def _node_deliver(self, state: WorkflowState) -> dict:
+        selected = SQLCandidate.model_validate(state["selected"])
+        result = state["result"]
+        package = ReportPackage(
+            app_id=state["app_id"], app_name=self.config.app.display_name, request_id=state["request_id"],
+            request_text=state["request_text"], spec=ReportSpec.model_validate(state["report"]),
+            columns=result["columns"], rows=result["rows"], sql=selected.sql, sql_hash=selected.sql_hash,
+            verification=VerificationResult.model_validate(state["verification"]),
+            approvals=[Approval.model_validate(a) for a in state.get("approvals", [])],
+            run_meta=state.get("run_meta", {}), chart_path=state.get("chart_path") or None,
+            masked_columns=state.get("masked_columns", []), policy_version=self.gateway.policy.version,
+        )
+        delivery = self.config.settings.delivery
+        try:
+            files = deliver(package, self._work_dir(state), formats=list(delivery.formats),
+                            pdf_table_rows=delivery.pdf_table_rows)
+        except ReportBoxError as error:
+            log_event(Event.DELIVERY_EXPORTED, error.message, outcome="fail", error_code=error.code)
+            audit_event(Event.REQUEST_CLOSED, outcome="delivery_blocked", error_code=error.code)
+            return {"status": "failed", "error_code": error.code,
+                    "message": f"Delivery blocked: [{error.code}] {error.message}"}
+        audit_event(Event.DELIVERY_EXPORTED, report_hash=package.report_hash, sql_hash=package.sql_hash,
+                    files=files, masked_columns=package.masked_columns)
+        log_event(Event.DELIVERY_EXPORTED, ", ".join(f["format"] for f in files), files=[f["path"] for f in files])
+        audit_event(Event.REQUEST_CLOSED, outcome="delivered", report_hash=package.report_hash)
+        return {"status": "delivered", "deliverables": files,
+                "message": "Delivered: " + ", ".join(f["path"] for f in files)}
 
     @step("escalate")
     def _node_escalate(self, state: WorkflowState) -> dict:
@@ -327,7 +504,8 @@ class ReportWorkflow:
             response = {"action": "rephrase", "text": response} if response not in ("cancel", "") else {"action": "cancel"}
         if response.get("action") == "rephrase" and str(response.get("text", "")).strip():
             return {"decision": "interpret", "request_text": str(response["text"]).strip(),
-                    "clarification_rounds": 0, "rejection_rounds": 0, "feedback": "", "escalation": ""}
+                    "clarification_rounds": 0, "rejection_rounds": 0, "report_rejections": 0, "feedback": "",
+                    "escalation": "", **REPORT_RESET}
         audit_event(Event.REQUEST_CLOSED, outcome="escalated", reason=reason)
         return {"decision": END, "status": "cancelled", "message": f"Closed after escalation: {reason}"}
 
@@ -360,7 +538,7 @@ class ReportWorkflow:
                 "request_id": request_id, "app_id": self.config.app.app_id, "title": title or "",
                 "request_text": request_text, "source": source, "document": document,
                 "run_meta": meta.model_dump(mode="json"), "clarifications": {}, "clarification_rounds": 0,
-                "rejection_rounds": 0, "approvals": [], "status": "running",
+                "rejection_rounds": 0, "report_rejections": 0, "fix_rounds": 0, "approvals": [], "status": "running",
             }
             self.graph.invoke(initial, self._cfg(request_id))
         return self.status(request_id)

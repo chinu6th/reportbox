@@ -134,3 +134,20 @@ def test_nothing_imports_the_offline_builder():
         if path.name != "build_index.py" and any(m.endswith("build_index") for m in _imported_modules(path))
     ]
     assert hits == [], "The running app must not import the index builder (P4):\n" + "\n".join(hits)
+
+
+LLM_SIDE = ("llm", "rag", "agents", "workflow")
+LLM_PACKAGES = ("langchain", "langgraph", "openai", "anthropic", "chromadb", "tiktoken")
+
+
+def test_reporting_has_no_llm_side_imports():
+    """Charts, verification and exports must be reusable by the PROD runtime, which has no LLM (Phase 6)."""
+    hits = []
+    for path in (SRC / "reporting").rglob("*.py"):
+        for module in _imported_modules(path):
+            parts = module.split(".")  # relative imports appear without their dots ("..llm" -> "llm")
+            if parts[0] == "src":
+                parts = parts[1:]
+            if parts and (parts[0] in LLM_SIDE or parts[0] in LLM_PACKAGES):
+                hits.append(f"{_relative(path)}: {module}")
+    assert hits == [], "src/reporting must not import LLM, RAG, agent or workflow code:\n" + "\n".join(hits)

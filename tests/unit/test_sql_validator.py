@@ -142,3 +142,17 @@ def test_balance_misuse_is_rejected(sql):
 def test_correct_balance_patterns_pass(sql):
     v = check(sql, BALANCE_POLICY)
     assert v.passed, v.messages
+
+
+@pytest.mark.parametrize("sql, expected", [
+    ("SELECT name, segment FROM dim_customer", ["name"]),
+    ("SELECT * FROM dim_customer", ["name"]),
+    ("WITH t AS (SELECT c.name AS who, SUM(f.revenue) AS rev FROM fact_portfolio f JOIN dim_customer c "
+     "ON c.customer_id = f.customer_id GROUP BY c.name) SELECT who AS client, rev FROM t", ["client"]),
+    ("SELECT UPPER(c.name) || '!' AS shout FROM dim_customer c", ["shout"]),
+    ("SELECT segment, COUNT(*) AS n FROM dim_customer GROUP BY segment", []),
+])
+def test_result_columns_derived_from_pii_are_reported(sql, expected):
+    v = check(sql)
+    assert v.passed, v.messages
+    assert v.result.pii_output_columns == expected
