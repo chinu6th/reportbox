@@ -21,7 +21,8 @@ def test_repo_prompts_load_and_render():
     assert registry.ids(), "no prompts found"
     for prompt_id in registry.ids():
         template = registry.get(prompt_id).template
-        rendered = registry.render(prompt_id, **{name: f"<{name}>" for name in template.variables})
+        # "domain" is filled in from the application's glossary when the caller does not pass it
+        rendered = registry.render(prompt_id, **{name: f"<{name}>" for name in template.variables if name != "domain"})
         assert rendered.system and rendered.user
         assert rendered.version == template.version
 

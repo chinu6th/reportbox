@@ -14,7 +14,7 @@ def test_case_report_tells_the_whole_story(env, capsys):  # noqa: F811
     status = workflow.resume(status.request_id, {"decision": "approve", "actor": "bob"})
     case = load_case(status.request_id)
     assert case.summary["status"] == "delivered" and case.summary["llm_calls"] == 6
-    assert case.versions["prompt_versions"]["visualizer.spec"] == "1.0.0"
+    assert case.versions["prompt_versions"]["visualizer.spec"] == "1.3.0"
     assert case.versions["llm_profiles"]["sql_generator"] == "fake:scripted"
     steps = [s["step"] for s in case.steps if s["outcome"] != "paused"]
     assert steps == ["interpret", "ground", "generate_sql", "approve_sql", "execute", "visualize", "verify",

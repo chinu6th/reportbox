@@ -86,13 +86,15 @@ python -m src.tools.show_config                          # check the effective c
 
 All commands run from the project root.
 
+ReportBox ships with **no active application** (`active_app: ""` in `config/settings.yaml`). On first start the studio opens only the **Setup** page. There you choose an existing application or create one for your own domain (see section 5). To use the bundled sample, choose **Private Banking** there, or set `RB__SETTINGS__ACTIVE_APP=private_banking`. The choice is saved in `config/active_app.local`, which git ignores, so each installation keeps its own choice and the shipped settings stay blank. Until an application is chosen, the command-line tools stop with RB-CFG-006.
+
 ---
 
 ## 3. Running it
 
 | What | Command |
 |---|---|
-| Authoring studio (DEV/UAT) | `streamlit run src/ui/app.py` (pages: Studio, Case log, Admin) |
+| Authoring studio (DEV/UAT) | `streamlit run src/ui/app.py` (pages: Studio, Case log, Admin, Setup) |
 | Authoring from the terminal | `python -m src.workflow.cli "Monthly revenue trend for 2024"` (add `--auto-approve` to skip both approvals) |
 | Freeze a delivered report | **Save to catalog** in the studio (after delivery), or `python -m src.tools.freeze_report <request_id> --report-id <id> --param as_of=date:2024-12-31 --actor <name>` |
 | Catalog | `python -m src.tools.report_catalog list`; roll back with `python -m src.tools.report_catalog activate <id> <version> --actor <name>` |
@@ -118,6 +120,7 @@ The configuration is rejected if the environment is `prod` while the LLM is enab
 |---|---|
 | `config/settings.yaml` | Environment, active application, paths, logging, intake limits, RAG, Tree-of-Thought, verifier and delivery settings |
 | `config/llm.yaml` | Providers, default model, per-agent overrides, embeddings |
+| `config/advice.yaml` | What a user is told when a request stops: the problem, what to change, and who acts (you, data owner, send again, try later). Error codes are mapped to plain language by `src/workflow/advice.py` |
 | `config/databases.yaml` | Connection profiles (adapter, host, read-only user, schema allowlist, row and time limits) |
 | `config/apps/<app>.yaml` | One application: database profile, knowledge folder, index collection, prompt set, policy, glossary |
 | `.env` | Secrets only. YAML refers to them by name (`api_key_env`, `password_env`) |
@@ -162,7 +165,26 @@ python -m src.tools.show_config          # shows visualizer.spec@1.1.0 from set 
 
 ## 5. How to add a new application
 
-An application is a configuration file, a knowledge folder and an index. No code changes are needed.
+An application is a configuration file, a knowledge folder and an index. No code changes are needed. No business word is built into the code or the prompts. Prompt examples, error advice and the studio's sample request all use the application's own glossary terms (`src/config/vocabulary.py`). With an empty glossary they use neutral placeholders.
+
+**Quickest way: the Setup page** in the studio, or the same steps from the terminal:
+
+```powershell
+python -m src.tools.new_app --name "Retail Sales" --description "Store sales and stock by product and region" `
+    --db-host localhost --db-name sales --db-user report_reader --db-password-env SALES_DB_PASSWORD `
+    --draft-dictionary --build-index
+```
+
+This writes `config/apps/<id>.yaml`, a database profile (only the password variable's *name*), and `knowledge/<id>/` (`overview.md`, `glossary.yaml`, `policy.yaml`, with headers taken from `config/app_template/`). It then makes the new application active. The index build runs as a separate process.
+
+Each glossary term may declare a `kind`: `measure`, `dimension`, `entity` or `time`. Without it, the kind is inferred:
+- a term mapped to a policy `balance_columns` column is a balance measure;
+- a term mapped to a `snapshot_columns` column is a time;
+- a term mapped to a table is an entity.
+
+These kinds decide which terms appear as examples in prompts and messages.
+
+To do the same steps by hand:
 
 1. **Database profile.** Add a profile to `config/databases.yaml` with an existing adapter, a read-only user and a schema allowlist. Put the password in `.env`.
 2. **Application profile.** Copy `config/apps/private_banking.yaml` to `config/apps/<app_id>.yaml`. Then set `app_id`, `display_name`, `database_profile`, `knowledge_dir`, `rag_collection`, `prompt_set`, `policy_file` and `glossary_file`.
@@ -171,15 +193,17 @@ An application is a configuration file, a knowledge folder and an index. No code
    | File | Content |
    |---|---|
    | `data_dictionary.yaml` | One entry per table and column with business meaning. Draft it from the live database with `python -m src.tools.draft_dictionary --out knowledge/<app_id>/data_dictionary.yaml`, then review it and set `status: reviewed` |
-   | `glossary.yaml` | Business terms, synonyms and `maps_to` column. Mark terms that need a clarifying question as `ambiguous: true` |
+   | `glossary.yaml` | Business terms, synonyms, `maps_to` column and `kind` (measure, dimension, entity, time). Mark terms that need a clarifying question as `ambiguous: true` |
    | `metrics.md` | Metric definitions and rules (for example, "a balance is never summed across dates") |
    | `data_model.md`, `overview.md` | Joins, grain and what the application is about |
    | `sample_queries.sql` | Approved queries (`-- name:` and `-- question:` lines) |
    | `policy.yaml` | `pii_columns` and masking, `denied_columns`, `denied_functions`, `balance_columns`, `snapshot_columns` |
    | `smoke_queries.yaml` | Retrieval checks the index must pass before it is activated |
+   | Any project document, in subfolders too | Mapping and lineage sheets (`.xlsx`, `.csv`: one chunk per row), architecture and design documents (`.docx`, `.pdf`, `.md`, `.txt`), extra data dictionaries. A word in the folder or file name sets the document type: `mapping`, `lineage`, `architecture`, `dictionary` |
+   | `links.yaml` | Links to other project documents (`links: [{title, url, description}]`). They are indexed so answers can cite them; they are not fetched |
 
 4. **Build the index offline:** `python -m src.rag.build_index --app <app_id>`. A version that fails its smoke queries is not activated. To list versions or roll back, use `--list` and `--activate <version>`.
-5. **Activate:** set `active_app: <app_id>` in `config/settings.yaml`, or pick it in the studio sidebar (**Application**).
+5. **Activate:** choose it on the **Setup** page (saved in `config/active_app.local`), or pick it in the studio sidebar (**Application**).
 6. **Check:** `python -m src.tools.show_config --app <app_id>`. Then add a few cases to a benchmark file and run `eval/run_eval.py`.
 
 The running app keeps the index version it loaded until it restarts. The Admin page warns when knowledge files have changed since the build.

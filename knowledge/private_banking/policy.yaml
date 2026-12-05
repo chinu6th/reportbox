@@ -11,7 +11,6 @@ denied_columns: []
 # masked before the report is built (the LLM, chart, PDF, CSV and XLSX never see the real values).
 pii_columns:
   - dim_customer.name
-  - dim_relationship_manager.name
 pii_masking: pseudonym      # pseudonym (stable token per value) | redact | none
 
 # Extra functions to block on top of the built-in PostgreSQL denylist.

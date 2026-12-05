@@ -13,6 +13,7 @@ Format: `RB-<AREA>-<NNN>`. Areas are added as phases are built: `INTAKE` (Phase 
 | RB-CFG-003 | The database adapter named in the profile is not available in this build | Use an adapter listed in `docs/adapter_matrix.md` |
 | RB-CFG-004 | The application profile does not exist | Create `config/apps/<app>.yaml` or fix `active_app` |
 | RB-CFG-005 | An agent asked for an LLM but has no entry under `agents:` | Add the agent to `config/llm.yaml` |
+| RB-CFG-006 | No application is set up yet (`settings.active_app` is blank) | Create or choose one on the studio Setup page, or run `python -m src.tools.new_app` |
 
 ## LLM
 

@@ -43,8 +43,10 @@ class WorkflowState(TypedDict, total=False):
     masked_columns: list[str]
 
     report: dict                 # ReportSpec (Agent C)
-    plotted: dict                # values actually drawn on the chart
-    chart_path: str
+    plotted: dict                # values actually drawn on the main chart
+    extra_plotted: list[dict]    # values drawn on each extra chart, in order
+    chart_path: str              # main chart image
+    chart_paths: list[str]       # every chart image drawn (main first)
     verification: dict           # VerificationResult (Agent D)
     report_hash: str
     report_feedback: str

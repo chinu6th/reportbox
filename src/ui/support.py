@@ -1,9 +1,12 @@
 """Shared resources and helpers for the DEV/UAT studio (src/ui/app.py and its pages)."""
 from __future__ import annotations
 
+import re
+
 from typing import Any, Callable
 
 import streamlit as st
+from pydantic import ValidationError
 
 from src.config import get_config, set_active_app
 from src.workflow import ReportWorkflow
@@ -57,3 +60,14 @@ def stage_badge(stage: str) -> None:
 
 def records(items: list[dict], columns: list[str]) -> list[dict[str, Any]]:
     return [{c: item.get(c) for c in columns} for item in items]
+
+
+def to_report_id(text: str) -> str:
+    """Any wording -> a valid report id: lower case letters, digits and _, starting with a letter."""
+    slug = re.sub(r"[^a-z0-9]+", "_", str(text).lower()).strip("_")[:60].rstrip("_")
+    return slug if slug[:1].isalpha() else f"report_{slug}".rstrip("_")
+
+
+def validation_message(error: ValidationError) -> str:
+    """'report_id: String should match pattern ...' instead of '1 validation error for ReportDefinition'."""
+    return "; ".join(f"{'.'.join(str(p) for p in e['loc']) or 'value'}: {e['msg']}" for e in error.errors())

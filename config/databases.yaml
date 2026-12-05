@@ -24,3 +24,19 @@ pb_postgres_admin:           # setup scripts only (role setup, sample data); NEV
   user: postgres
   password_env: DB_PASSWORD
   schemas: [public]
+
+# added by src.tools.new_app (use a READ-ONLY login)
+arr001_db:
+  adapter: postgresql
+  host: localhost
+  port: 5432
+  database: Oracle
+  user: IDWH
+  password_env: IDWH_PASSWORD
+  schemas:
+  - IDWH
+  - IDWH_DM
+  max_rows: 5000
+  preview_rows: 500
+  statement_timeout_ms: 30000
+  lock_timeout_ms: 5000

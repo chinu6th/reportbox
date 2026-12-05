@@ -36,7 +36,7 @@ def _words(text: str) -> set[str]:
 
 def _term_tables(requirement: Requirement, catalog: Catalog) -> set[str]:
     """Tables with a column whose name matches a word of the requested measures, dimensions or filters
-    (e.g. "account currency" -> dim_account.currency), so retrieval misses do not hide them."""
+    (e.g. "order currency" -> orders.currency), so retrieval misses do not hide them."""
     terms = [*requirement.measures, *requirement.dimensions, *(f.field for f in requirement.filters)]
     words = set().union(*(_words(t) for t in terms)) if terms else set()
     found = set()

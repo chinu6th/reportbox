@@ -28,6 +28,7 @@ MIME = {"pdf": "application/pdf", "csv": "text/csv",
 ICONS = {"pdf": ":material/picture_as_pdf:", "csv": ":material/table_view:", "xlsx": ":material/grid_on:"}
 
 st.set_page_config(page_title="ReportBox reports", page_icon=":material/summarize:", layout="wide")
+st.logo(Path(__file__).parent / "assets" / "reportbox_logo.png", size="large")
 
 
 @st.cache_resource
@@ -112,7 +113,7 @@ if submitted:
     else:
         st.session_state["last_run"] = {
             "report_id": report_id, "version": definition.version, "request_id": run.request_id,
-            "parameters": run.parameters, "narrative": run.narrative, "chart_path": run.chart_path,
+            "parameters": run.parameters, "narrative": run.narrative, "chart_paths": run.chart_paths,
             "columns": run.columns, "rows": run.rows, "files": run.files,
             "checks": [c.model_dump() for c in run.verification.checks],
         }
@@ -125,8 +126,9 @@ if last and last["report_id"] == report_id:
             path = Path(item["path"])
             st.download_button(f"Download {item['format'].upper()}", data=path.read_bytes(), file_name=path.name,
                                mime=MIME[item["format"]], icon=ICONS[item["format"]], key=f"dl_{item['format']}")
-    if last["chart_path"] and Path(last["chart_path"]).exists():
-        st.image(last["chart_path"], alt="Chart of this run", width="stretch")
+    charts = [p for p in last.get("chart_paths", []) if Path(p).exists()]
+    for index, chart in enumerate(charts):
+        st.image(chart, alt=f"Chart {index + 1} of {len(charts)} of this run", width="stretch")
     frame = pd.DataFrame(last["rows"], columns=last["columns"])
     st.dataframe(frame, hide_index=True, alt="Result rows of this run")
     checks = pd.DataFrame([{"check": c["name"], "passed": c["passed"], "detail": c["detail"]} for c in last["checks"]])

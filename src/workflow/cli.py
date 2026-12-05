@@ -1,7 +1,7 @@
 """Interactive command-line runner for the authoring workflow (until the UI is rebuilt in Phase 7).
 
-    python -m src.workflow.cli "Top 10 customers by AUM at the end of 2024"
-    python -m src.workflow.cli --auto-approve "Monthly revenue trend for 2024"
+    python -m src.workflow.cli "<your request, in your domain's words>"
+    python -m src.workflow.cli --auto-approve "Monthly trend of <a measure> for 2024"
 
 At each pause you answer clarifications, approve/edit/reject the SQL, approve/reject the verified
 report, or rephrase/cancel. --auto-approve approves both the SQL and the report.
@@ -40,15 +40,24 @@ def _show(status) -> None:
         print(f"  {report['summary']}")
         for insight in report["insights"]:
             print(f"  - {insight['text']}")
-        chart = report["chart"]
-        print(f"  chart: {chart['type']} x={chart['x']} y={chart['y']} ({chart['aggregation']})  file: {payload.get('chart_path') or '-'}")
+        for index, chart in enumerate([report["chart"], *report.get("extra_charts", [])]):
+            print(f"  chart {index + 1}: {chart['type']} x={chart['x']} y={chart['y']} ({chart['aggregation']})")
+        print(f"  chart files: {', '.join(payload.get('chart_paths') or []) or '-'}")
         for check in payload["verification"]["checks"]:
             print(f"  [{'PASS' if check['passed'] else 'FAIL'}] {check['name']}: {check['detail']}")
         print(f"  {payload['row_count']} rows; masked: {payload.get('masked_columns') or 'none'}")
         if payload.get("note"):
             print(f"  NOTE: {payload['note']}")
     elif status.stage == "escalated":
-        print(f"  {payload.get('reason')}")
+        diagnosis = payload.get("diagnosis") or {}
+        print(f"  {diagnosis.get('headline') or payload.get('reason')}")
+        for name, value in (diagnosis.get("understood") or {}).items():
+            print(f"  understood - {name}: {value}")
+        for problem in diagnosis.get("problems") or []:
+            print(f"  PROBLEM ({problem['who']}): {problem['problem']}")
+            print(f"    change: {problem['fix']}")
+        if diagnosis.get("suggestion"):
+            print(f"  try: {diagnosis['suggestion']}")
     else:
         if not status.state.get("deliverables"):
             print(f"  {status.state.get('message', '')}")

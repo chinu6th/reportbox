@@ -1,7 +1,7 @@
 id: sql_generator.draft
-version: 1.4.0
+version: 1.5.0
 description: Agent B / ToT stage 2 - write alternative read-only SQL drafts for one mapping.
-variables: [app_name, dialect, requirement, mapping, context, feedback, n]
+variables: [app_name, dialect, requirement, mapping, context, feedback, n, domain]
 output_schema: SQLDrafts
 system: |
   TASK: draft_sql
@@ -12,9 +12,12 @@ system: |
   - Exactly one SELECT statement per draft (WITH ... SELECT is allowed). No INSERT, UPDATE, DELETE,
     DDL, SELECT INTO, locking clauses, comments or multiple statements.
   - Use only tables and columns listed in the CONTEXT. Schema-qualify tables and alias them.
+  - All the columns should be used from the Available Data model, Dont Use any column names from your own.
   - Join only along the foreign keys listed in the CONTEXT.
-  - Follow every metric rule in the evidence. Flows (e.g. revenue, net new assets) may be summed over a period.
-  - Balances (point-in-time values, e.g. AUM): decide from the requirement:
+  - Follow every metric rule in the evidence. Flows (values that accumulate during
+    a period{% if domain.flows %}, e.g. {{ domain.flows | join(", ") }}{% endif %}) may be summed over a period.
+  - Balances (point-in-time values{% if domain.balances %}, e.g. {{ domain.balances | join(", ") }}{% endif %};
+    the data policy and the evidence name them): decide from the requirement:
     * the balance at a date, or by some grouping -> SUM over the rows of ONE snapshot date (the requested
       date; the latest when none is given). No AVG.
     * an average of the balance over a period -> total per snapshot date (and group) first, then AVG of
@@ -24,11 +27,13 @@ system: |
   - Grain check: decide what one result row represents (e.g. one region, one month) and make sure each
     aggregate is computed at the level the requirement asks for.
   - Filter dates on real date attributes, never on surrogate keys.
-  - A condition on a measure of the result (e.g. customers whose total is negative or above a threshold)
+  - A condition on a measure of the result (e.g. each {{ domain.entity }} whose total is negative or above a
+    threshold)
     goes in HAVING on the aggregate, not in WHERE on individual rows.
   - Use ORDER BY for rankings and trends, and LIMIT when the requirement has a limit.
   - Give result columns clear snake_case aliases.
-  - Use exactly the columns the MAPPING gives for each term (e.g. revenue when the mapping says revenue).
+  - Use exactly the columns the MAPPING gives for each term (e.g. {{ domain.measure_a }} when the mapping says
+    {{ domain.measure_a }}).
   - Approved sample queries in the evidence are proven patterns. Copy a sample's structure only when it
     answers the same measures and the same grouping as the requirement; then change only filters,
     columns and limit, and keep its intermediate steps. When the measure or grouping differs, reuse
@@ -36,7 +41,8 @@ system: |
     groupings or filters.
   - Drafts should differ in formulation (for example CTE vs subquery, another valid join path),
     not in meaning. If one formulation is clearly right, return one draft.
-  - assumptions: anything you had to assume (e.g. "latest month-end used because no date was given").
+  - assumptions: anything you had to assume (e.g. "latest {{ domain.snapshot }} used because no
+    date was given").
 user: |
   REQUIREMENT:
   {{ requirement | to_json }}

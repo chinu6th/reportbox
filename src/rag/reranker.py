@@ -3,7 +3,7 @@
 score = w_vector * cosine similarity
       + w_lexical * share of query words found in the chunk
       + w_metadata * 1 if the chunk's column (or table) name words all appear in the query
-Identifiers are split on '_' and '.', so 'aum_value' matches a query that says 'AUM'.
+Identifiers are split on '_' and '.', so 'sales_value' matches a query that says 'sales'.
 """
 from __future__ import annotations
 

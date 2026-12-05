@@ -89,11 +89,12 @@ def build_pdf(package: "ReportPackage", path: Path, *, table_rows: int = 50) -> 
         story.append(_p("Key insights", s["h2"]))
         story.append(ListFlowable([ListItem(_p(i.text, s["body"]), leftIndent=10) for i in spec.insights],
                                   bulletType="bullet", start="•", leftIndent=10))
-    if package.chart_path and Path(package.chart_path).exists():
-        image = Image(str(package.chart_path))
-        ratio = image.imageHeight / image.imageWidth
-        image.drawWidth, image.drawHeight = width, width * ratio
-        story += [Spacer(1, 8), image]
+    for chart_path in [package.chart_path, *package.extra_chart_paths]:
+        if chart_path and Path(chart_path).exists():
+            image = Image(str(chart_path))
+            ratio = image.imageHeight / image.imageWidth
+            image.drawWidth, image.drawHeight = width, width * ratio
+            story += [Spacer(1, 8), image]
 
     columns = [c for c in (spec.table_columns or package.columns) if c in package.columns] or package.columns
     story.append(_p("Data", s["h2"]))

@@ -188,7 +188,7 @@ def test_happy_path_pauses_for_sql_approval_then_executes(env, tmp_path):
     assert ("approve_sql", "step.completed") in steps and ("execute", "step.completed") in steps
     assert not any(event == "step.failed" for _, event in steps)
     received = next(line for line in log if line["event"] == "request.received")
-    assert received["prompt_versions"]["sql_generator.draft"] == "1.4.0"
+    assert received["prompt_versions"]["sql_generator.draft"] == "1.5.0"
     assert received["llm_profiles"]["sql_generator"] == "fake:scripted"
     assert received["index_version"] == "vtest"
 
@@ -385,6 +385,28 @@ def test_report_cancel_closes_without_delivery(env):
     assert done.stage == "cancelled" and done.done and not done.state.get("deliverables")
 
 
+def test_extra_charts_are_drawn_verified_shown_and_delivered(env):
+    extra = [{"type": "pie", "x": "segment", "y": ["aum"], "series": "", "aggregation": "none", "title": "AUM share"},
+             dict(VIS_OK["chart"]),                                   # repeats the main chart: dropped
+             {"type": "table", "x": "", "y": [], "series": "", "aggregation": "none", "title": ""}]  # dropped
+    workflow, model, _ = env({"visualize_report": dict(VIS_OK, additional_charts=extra)})
+    status = workflow.start("Show AUM by segment")
+    review = workflow.resume(status.request_id, "approve")
+    assert review.stage == "awaiting_report_approval", review.state.get("escalation")
+    assert [c["type"] for c in review.payload["report"]["extra_charts"]] == ["pie"]
+    paths = review.payload["chart_paths"]
+    assert [Path(p).name for p in paths] == ["chart_v1.png", "chart_v1_2.png"] and all(Path(p).exists() for p in paths)
+    checks = {c["name"]: c["passed"] for c in review.payload["verification"]["checks"]}
+    assert checks["chart_values"] and checks["chart_values [chart 2]"]
+    done = workflow.resume(status.request_id, "approve")
+    assert done.stage == "delivered"
+    pdf = next(Path(f["path"]) for f in done.state["deliverables"] if f["format"] == "pdf")
+    from pypdf import PdfReader
+
+    drawn = [image for page in PdfReader(pdf).pages for image in page.images]
+    assert len(drawn) == 2  # both charts are in the PDF
+
+
 def test_pii_result_columns_are_masked_before_the_llm_and_exports(env):
     rows = [{"name": "Alice Example", "aum": 3000000.0}, {"name": "Bob Example", "aum": 1000000.0}]
     sql = "SELECT c.name, SUM(f.aum_value) AS aum FROM public.fact_portfolio f JOIN public.dim_customer c " \
@@ -527,3 +549,17 @@ def test_draft_that_ignores_the_requested_year_is_pruned(env):
     status = workflow.start("Top 10 customers by AUM in 2024")
     pruned = [c for c in status.state["candidates"] if "RB-SQL-011" in (c["prune_reason"] or "")]
     assert pruned and status.stage == "escalated"  # the scripted drafts never filter on 2024
+
+
+def test_escalation_explains_what_to_change_and_the_next_attempt_learns_from_it(env):
+    bad = {"drafts": [{"sql": "DROP TABLE public.dim_customer", "rationale": "x", "assumptions": []}]}
+    workflow, model, _ = env({"draft_sql": [bad, DRAFTS],
+                              "repair_sql": {"sql": "DELETE FROM public.dim_customer", "rationale": "x", "assumptions": []}})
+    status = workflow.start("Top customers")
+    diagnosis = status.payload["diagnosis"]
+    assert status.stage == "escalated" and diagnosis["problems"][0]["kind"] == "invalid_sql"
+    assert diagnosis["understood"]["Measures"] == "AUM" and diagnosis["suggestion"].startswith("AUM by customer")
+    status = workflow.resume(status.request_id, {"action": "rephrase", "text": diagnosis["suggestion"]})
+    assert status.stage == "awaiting_sql_approval"
+    retried = [user for task, user in model.calls if task == "draft_sql"][-1]
+    assert "An earlier wording of this request failed validation" in retried

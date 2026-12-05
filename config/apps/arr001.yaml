@@ -1,0 +1,9 @@
+# Application profile: ARR Telecom (created by src.tools.new_app).
+app_id: arr001
+display_name: ARR Telecom
+database_profile: arr001_db
+knowledge_dir: knowledge/arr001
+rag_collection: arr001
+prompt_set: default
+policy_file: knowledge/arr001/policy.yaml
+glossary_file: knowledge/arr001/glossary.yaml

@@ -1,14 +1,16 @@
 """Studio page: drive one request through the authoring workflow, pause by pause."""
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import pandas as pd
 import streamlit as st
+from pydantic import ValidationError
 
 from src.config import get_config
 from src.observability import ReportBoxError
-from src.ui.support import actor, get_workflow, records, stage_badge
+from src.ui.support import actor, get_workflow, records, stage_badge, to_report_id, validation_message
 
 config = get_config()
 workflow = get_workflow(config.app.app_id)
@@ -35,6 +37,17 @@ def new_request() -> None:
 
 
 # --------------------------------------------------------------------------- new request
+def example_request() -> str:
+    """An example request in the application's own words (its glossary), never hard-coded domain terms."""
+    from src.config.vocabulary import domain_vocabulary
+
+    words = domain_vocabulary(get_config())
+    if not words["measures"]:
+        return "Describe the report: what to measure, how to group it, for which period, any filter or top N"
+    by = f" by {words['dimensions'][0]}" if words["dimensions"] else ""
+    return f"e.g. {words['measure_a']}{by} for 2024, top 10, as a bar chart"
+
+
 def render_new_request() -> None:
     st.subheader("New report request", anchor=False)
     source = st.segmented_control("Start from", ["Prompt", "BRD document"], default="Prompt", key="source",
@@ -43,7 +56,7 @@ def render_new_request() -> None:
         with st.form("prompt_form", border=False):
             title = st.text_input("Title (optional)", key="req_title")
             text = st.text_area("What do you need?", key="req_text", height=120,
-                                placeholder="e.g. Top 10 customers by AUM at the end of 2024 with AUM above 10 million")
+                                placeholder=example_request())
             go = st.form_submit_button("Start", type="primary", icon=":material/play_arrow:")
         if go:
             if not text.strip():
@@ -54,10 +67,12 @@ def render_new_request() -> None:
         return
 
     allowed = [e.lstrip(".") for e in config.settings.intake.allowed_extensions]
+    max_mb = config.settings.intake.max_file_mb
+    # Streamlit takes whole megabytes; the exact limit (which may be fractional) is enforced by extract_document
     upload = st.file_uploader("Business requirement document", type=allowed, key="brd_upload",
-                              max_upload_size=config.settings.intake.max_file_mb)
+                              max_upload_size=max(1, math.ceil(max_mb)))
     if upload is None:
-        st.caption(f"Accepted: {', '.join(allowed)} up to {config.settings.intake.max_file_mb} MB. "
+        st.caption(f"Accepted: {', '.join(allowed)} up to {max_mb:g} MB. "
                    "The document is used to understand the request only; it never enters the knowledge index.")
         return
     from src.intake import extract_document
@@ -97,10 +112,61 @@ def render_clarification(status) -> None:
                     {q: a.strip() for q, a in answers.items()})
 
 
+WHO = {"you": ":material/edit: Change the request", "data owner": ":material/shield_person: Data owner",
+       "try later": ":material/schedule: Try again later",
+       "system": ":material/smart_toy: The report writer's mistake: send the request again"}
+
+
+def rephrase_key(status) -> str:
+    return f"rephrase_{status.request_id}"
+
+
+def use_suggestion(key: str, text: str) -> None:
+    st.session_state[key] = text
+
+
+def render_diagnosis(status) -> None:
+    """Why the request stopped and what to change, in business words (src/workflow/advice.py)."""
+    diagnosis = status.payload.get("diagnosis") or {}
+    st.warning(diagnosis.get("headline") or status.payload.get("reason", ""), title="Needs a different request",
+               icon=":material/report:")
+    problems = diagnosis.get("problems") or []
+    if problems:
+        st.markdown("**What to change**")
+        for problem in problems:
+            with st.container(border=True):
+                st.markdown(f"**{problem['problem']}**")
+                st.markdown(problem["fix"])
+                note = f" · seen in {problem['attempts']} attempt(s)" if problem.get("attempts") else ""
+                st.caption(WHO.get(problem["who"], problem["who"]) + note)
+    understood = diagnosis.get("understood") or {}
+    if understood:
+        st.markdown("**How the request was read**")
+        st.caption(" · ".join(f"{name}: {value}" for name, value in understood.items()))
+    if diagnosis.get("suggestion"):
+        st.markdown("**Suggested wording** (edit it before you send)")
+        st.code(diagnosis["suggestion"], language=None, wrap_lines=True)
+        st.button("Use this wording", icon=":material/content_paste:", on_click=use_suggestion,
+                  args=(rephrase_key(status), diagnosis["suggestion"]), key="use_suggestion")
+    if not diagnosis.get("retry_helps", True):
+        st.info("Rewording will not help this time: the failure was on the service side.", icon=":material/info:")
+    details = [e for p in problems for e in p.get("examples", [])]
+    if details:
+        with st.expander("Technical details", icon=":material/code:"):
+            st.caption(status.payload.get("reason", ""))
+            for problem in problems:
+                if problem.get("codes"):
+                    st.markdown(f"`{', '.join(problem['codes'])}`")
+                for example in problem.get("examples", []):
+                    st.text(example)
+
+
 def render_escalation(status) -> None:
-    st.warning(status.payload.get("reason", ""), title="Needs a different request", icon=":material/report:")
+    render_diagnosis(status)
     with st.form("escalation_form", border=False):
-        text = st.text_area("Rephrase the request", value=status.state.get("request_text", ""), key="rephrase")
+        key = rephrase_key(status)
+        st.session_state.setdefault(key, status.state.get("request_text", ""))
+        text = st.text_area("Rephrase the request", key=key)
         with st.container(horizontal=True):
             again = st.form_submit_button("Try again", type="primary", icon=":material/refresh:")
             cancel = st.form_submit_button("Close request", icon=":material/close:")
@@ -196,6 +262,27 @@ def render_sql_review(status) -> None:
             advance("Working…", workflow.resume, status.request_id, response)
 
 
+def render_charts(paths: list[str], report: dict) -> None:
+    """The main chart full width, then the extra views (if any) two per row."""
+    charts = [report["chart"], *report.get("extra_charts", [])]
+    shown = [(p, (charts[i].get("title") if i < len(charts) else "") or f"Report chart {i + 1}")
+             for i, p in enumerate(paths) if p and Path(p).exists()]
+    if not shown:
+        return
+    main, extra = shown[0], shown[1:]
+    st.image(main[0], alt=main[1], width="stretch")
+    if extra:
+        st.caption(f"{len(extra)} more view(s) of the same data")
+        columns = st.columns(2)
+        for index, (path, alt) in enumerate(extra):
+            with columns[index % 2]:
+                st.image(path, alt=alt, width="stretch")
+
+
+def chart_paths(holder: dict) -> list[str]:
+    return holder.get("chart_paths") or ([holder["chart_path"]] if holder.get("chart_path") else [])
+
+
 def render_report_review(status) -> None:
     payload = status.payload
     report, verification = payload["report"], payload["verification"]
@@ -205,8 +292,7 @@ def render_report_review(status) -> None:
     st.markdown(report["summary"])
     for insight in report.get("insights") or []:
         st.markdown(f"- {insight['text']}")
-    if payload.get("chart_path") and Path(payload["chart_path"]).exists():
-        st.image(payload["chart_path"], alt=report["chart"].get("title") or "Report chart", width="stretch")
+    render_charts(chart_paths(payload), report)
     checks = verification["checks"]
     passed = sum(1 for c in checks if c["passed"])
     with st.expander(f"Verification: {passed} of {len(checks)} checks passed", icon=":material/verified:",
@@ -253,8 +339,7 @@ def render_delivered(status) -> None:
             if path.exists():
                 st.download_button(f"Download {item['format'].upper()}", data=path.read_bytes(), file_name=path.name,
                                    mime=MIME.get(item["format"]), icon=":material/download:", key=f"dl_{item['format']}")
-    if state.get("chart_path") and Path(state["chart_path"]).exists():
-        st.image(state["chart_path"], alt=state["report"]["chart"].get("title") or "Report chart", width="stretch")
+    render_charts(chart_paths(state), state["report"])
     render_save_to_catalog(status)
 
 
@@ -275,8 +360,10 @@ def render_save_to_catalog(status) -> None:
     starter = pd.DataFrame([{"name": "", "type": lit["type"], "default": lit["value"]} for lit in literals],
                            columns=["name", "type", "default"])
     with st.form("freeze_form", border=False):
-        report_id = st.text_input("Report id", placeholder="e.g. top_customers_by_aum",
-                                  help="Lower case letters, digits and underscores.")
+        report_id = st.text_input("Report id", value=to_report_id(status.state["report"].get("title", "")),
+                                  key=f"freeze_id_{status.request_id}",
+                                  help="Lower case letters, digits and underscores; other wording is converted "
+                                       "(e.g. 'Sales by Region' becomes sales_by_region).")
         title = st.text_input("Title (optional; may use {{ parameter }})")
         st.caption("Parameters: give a name to the values PROD users may change; leave the name empty to keep a value fixed.")
         table = st.data_editor(starter, num_rows="dynamic", hide_index=True, key=f"freeze_params_{status.request_id}",
@@ -287,7 +374,8 @@ def render_save_to_catalog(status) -> None:
                                alt="Report parameters")
         go = st.form_submit_button("Save to catalog", type="primary", icon=":material/save:")
     if go:
-        save_to_catalog(status, report_id.strip(), title.strip() or None, table)
+        report_id = to_report_id(report_id or title or status.state["report"].get("title", ""))
+        save_to_catalog(status, report_id, title.strip() or None, table)
 
 
 def save_to_catalog(status, report_id: str, title: str | None, table: pd.DataFrame) -> None:
@@ -305,7 +393,10 @@ def save_to_catalog(status, report_id: str, title: str | None, table: pd.DataFra
     except ReportBoxError as error:
         st.error(error.message, title=f"Not saved ({error.code})", icon=":material/error:")
         return
-    except ValueError as error:  # e.g. an invalid report id
+    except ValidationError as error:  # e.g. an invalid parameter name
+        st.error(validation_message(error), title="Not saved", icon=":material/error:")
+        return
+    except ValueError as error:
         st.error(str(error).splitlines()[0], title="Not saved", icon=":material/error:")
         return
     st.session_state.freeze_result = {"request_id": status.request_id, "report_id": definition.report_id,

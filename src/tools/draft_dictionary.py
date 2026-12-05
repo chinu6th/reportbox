@@ -7,7 +7,7 @@ The output is a DRAFT for the data owner to review before it becomes a knowledge
 
 Usage:
     python -m src.tools.draft_dictionary --meanings "docs/Data Dictionary.xlsx" \
-        --out knowledge/private_banking/data_dictionary.yaml
+        --out knowledge/<app>/data_dictionary.yaml
 """
 from __future__ import annotations
 

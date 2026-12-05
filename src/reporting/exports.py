@@ -40,6 +40,7 @@ class ReportPackage:
     approvals: list[Approval]
     run_meta: dict = field(default_factory=dict)
     chart_path: Path | None = None
+    extra_chart_paths: list[Path] = field(default_factory=list)   # further views, after the main chart
     masked_columns: list[str] = field(default_factory=list)
     policy_version: str = ""
     generated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
@@ -49,7 +50,7 @@ class ReportPackage:
     catalog_hash: str = ""
     dialect: str = ""
     parameters: dict = field(default_factory=dict)
-    report_ref: str = ""            # e.g. "top_customers_by_aum v1.0.0" for a frozen PROD run
+    report_ref: str = ""            # e.g. "top_items_report v1.0.0" for a frozen PROD run
 
     @property
     def report_hash(self) -> str:

@@ -36,8 +36,10 @@ from pydantic import ValidationError
 
 from ..agents import interpret, verify, visualize
 from ..agents.sql_generator import SQLGeneratorAgent, clean_sql
+from ..agents.interpreter import search_document
 from ..audit import audit_event
 from ..config import get_config
+from ..config.vocabulary import domain_vocabulary
 from ..contracts import (
     Approval,
     QueryResult,
@@ -52,14 +54,16 @@ from ..contracts import (
 from ..observability import Event, ReportBoxError, log_event, new_request_id, request_context, step
 from ..observability.errors import APPROVAL_HASH
 from ..rag import build_context, render_context
-from ..reporting import ReportPackage, deliver, mask_rows, render_chart
+from ..reporting import ReportPackage, deliver, mask_rows, render_charts
+from .advice import diagnose
 from .state import STAGES, WorkflowState, WorkflowStatus
 from .tot import TreeOfThought
 
 LLM_AGENTS = ("interpreter", "sql_generator", "sql_judge", "visualizer")
 WORKFLOW_PROMPTS = ("interpreter.parse", "sql_generator.mapping", "sql_generator.draft",
                     "sql_generator.repair", "sql_judge.score", "visualizer.spec")
-REPORT_RESET = {"report": None, "plotted": None, "chart_path": "", "verification": None, "report_hash": "",
+REPORT_RESET = {"report": None, "plotted": None, "extra_plotted": [], "chart_path": "", "chart_paths": [],
+                "verification": None, "report_hash": "",
                 "report_feedback": "", "fix_rounds": 0}
 
 
@@ -152,7 +156,11 @@ class ReportWorkflow:
         # Agent A needs definitions (glossary, metrics, data model), not SQL examples: a retrieved sample
         # query made it copy the sample's measures and groupings instead of the request's (evaluation, Phase 8).
         top_k = self.config.settings.rag.top_k
-        evidence = [e for e in self.retriever.search(query, top_k=top_k * 2) if e.doc_type != "sample_query"][:top_k]
+        if state.get("source") == "document":
+            # a BRD names several metrics and dimensions: search it part by part and keep more evidence
+            evidence = search_document(self.retriever, query, top_k=top_k * 3, exclude=("sample_query",))
+        else:
+            evidence = [e for e in self.retriever.search(query, top_k=top_k * 2) if e.doc_type != "sample_query"][:top_k]
         requirement, interpreted = interpret(
             state["request_text"], clarifications=clarifications, evidence=evidence,
             request_id=state["request_id"], app_id=state["app_id"], app_name=self.config.app.display_name,
@@ -384,20 +392,18 @@ class ReportWorkflow:
         try:
             spec = visualize(requirement, state["result"], app_name=self.config.app.display_name,
                              feedback=state.get("report_feedback", ""), sample_rows=settings.visualizer.sample_rows,
-                             max_insights=settings.visualizer.max_insights, llm=self._visualizer_llm)
+                             max_insights=settings.visualizer.max_insights, max_charts=settings.visualizer.max_charts,
+                             llm=self._visualizer_llm)
         except ReportBoxError as error:
             return {"decision": "escalate", "error_code": error.code,
                     "escalation": f"Report drafting failed: [{error.code}] {error.message}"}
         version = state.get("fix_rounds", 0) + state.get("report_rejections", 0) + 1
-        try:
-            path, plotted = render_chart(spec.chart, state["result"]["rows"],
-                                         self._work_dir(state) / f"chart_v{version}.png",
-                                         dpi=settings.delivery.chart_dpi)
-        except (KeyError, ValueError, TypeError, IndexError) as error:  # a bad spec must not crash; D reports it
-            path, plotted = None, {}
-            log_event(Event.VISUALIZER_COMPLETED, f"chart not drawn: {error}", outcome="warn")
-        return {"decision": "verify", "report": spec.model_dump(mode="json"), "plotted": plotted,
-                "chart_path": str(path) if path else ""}
+        # a chart whose spec does not fit is not drawn (no crash); Agent D reports it
+        paths, plotted = render_charts(spec.charts, state["result"]["rows"], self._work_dir(state),
+                                       f"chart_v{version}", dpi=settings.delivery.chart_dpi)
+        return {"decision": "verify", "report": spec.model_dump(mode="json"), "plotted": plotted[0],
+                "extra_plotted": plotted[1:], "chart_path": str(paths[0]) if paths[0] else "",
+                "chart_paths": [str(p) for p in paths if p]}
 
     @step("verify")
     def _node_verify(self, state: WorkflowState) -> dict:
@@ -406,7 +412,8 @@ class ReportWorkflow:
         context = " ".join([state["request_text"], *state.get("clarifications", {}).values()])
         verifier = self.config.settings.verifier
         outcome: VerificationResult = verify(
-            spec, state["result"], plotted=state.get("plotted") or {}, requirement=requirement,
+            spec, state["result"], plotted=state.get("plotted") or {}, extra_plotted=state.get("extra_plotted") or [],
+            requirement=requirement,
             context_text=context, tolerance=verifier.numeric_tolerance,
         )
         update: dict[str, Any] = {"verification": outcome.model_dump(mode="json")}
@@ -433,6 +440,7 @@ class ReportWorkflow:
             "report_hash": state["report_hash"],
             "verification": state["verification"],
             "chart_path": state.get("chart_path", ""),
+            "chart_paths": state.get("chart_paths") or ([state["chart_path"]] if state.get("chart_path") else []),
             "columns": result["columns"],
             "preview_rows": result["rows"][:20],
             "row_count": result["row_count"],
@@ -506,6 +514,7 @@ class ReportWorkflow:
             verification=VerificationResult.model_validate(state["verification"]),
             approvals=[Approval.model_validate(a) for a in state.get("approvals", [])],
             run_meta=state.get("run_meta", {}), chart_path=state.get("chart_path") or None,
+            extra_chart_paths=[Path(p) for p in (state.get("chart_paths") or []) if p != state.get("chart_path")],
             masked_columns=state.get("masked_columns", []), policy_version=self.gateway.policy.version,
             limit=requirement.limit, sort=[s.model_dump(mode="json") for s in requirement.sort],
             catalog_hash=state.get("validations", {}).get(selected.candidate_id, {}).get("catalog_hash", ""),
@@ -530,14 +539,21 @@ class ReportWorkflow:
     @step("escalate")
     def _node_escalate(self, state: WorkflowState) -> dict:
         reason = state.get("escalation", "The request needs human attention.")
+        glossary = self.config.app.glossary_file
+        diagnosis = diagnose(dict(state), glossary_file=str(self.config.path(glossary)) if glossary else None,
+                             vocabulary=domain_vocabulary(self.config))
         log_event(Event.TOT_ESCALATED if state.get("candidates") else Event.REQUEST_CLOSED, reason[:300],
-                  outcome="warn", status="escalated")
-        response = interrupt({"kind": "escalation", "reason": reason, "options": ["rephrase", "cancel"]})
+                  outcome="warn", status="escalated", problems=[p["kind"] for p in diagnosis["problems"]],
+                  codes=sorted({c for p in diagnosis["problems"] for c in p["codes"]}))
+        response = interrupt({"kind": "escalation", "reason": reason, "diagnosis": diagnosis,
+                              "options": ["rephrase", "cancel"]})
         if isinstance(response, str):
             response = {"action": "rephrase", "text": response} if response not in ("cancel", "") else {"action": "cancel"}
         if response.get("action") == "rephrase" and str(response.get("text", "")).strip():
+            # the SQL search on the new wording is told what made the earlier one fail
             return {"decision": "interpret", "request_text": str(response["text"]).strip(),
-                    "clarification_rounds": 0, "rejection_rounds": 0, "report_rejections": 0, "feedback": "",
+                    "clarification_rounds": 0, "rejection_rounds": 0, "report_rejections": 0,
+                    "feedback": diagnosis["feedback"],
                     "escalation": "", **REPORT_RESET}
         audit_event(Event.REQUEST_CLOSED, outcome="escalated", reason=reason)
         return {"decision": END, "status": "cancelled", "message": f"Closed after escalation: {reason}"}

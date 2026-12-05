@@ -11,6 +11,17 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
+# Chart types Agent C may choose. Each one's field rules are checked by the verifier (src/reporting/verify.py).
+ChartType = Literal[
+    "bar", "hbar", "grouped_bar", "stacked_bar", "stacked_bar_100", "bullet", "combo",   # comparison
+    "line", "area", "stacked_area", "waterfall", "gantt",                                # trends over time
+    "pie", "donut", "treemap", "sunburst",                                               # composition
+    "histogram", "box",                                                                  # distribution
+    "scatter", "bubble", "heatmap", "funnel", "sankey", "map",                           # relationships, flows, geography
+    "kpi", "table",
+]
+
+
 def sha256_text(text: str) -> str:
     return hashlib.sha256(text.strip().encode("utf-8")).hexdigest()
 
@@ -66,7 +77,7 @@ class Requirement(Contract):
     time_scope: TimeScope | None = None
     sort: list[SortSpec] = Field(default_factory=list)
     limit: int | None = Field(None, gt=0)
-    output: Literal["table", "bar", "line", "pie", "kpi"] | None = None
+    output: ChartType | None = None
     ambiguities: list[str] = Field(default_factory=list)
     clarifications: dict[str, str] = Field(default_factory=dict)
     source: Literal["prompt", "document"] = "prompt"
@@ -195,20 +206,33 @@ class Insight(Contract):
 
 
 class ChartSpec(Contract):
-    type: Literal["bar", "grouped_bar", "line", "pie", "table", "kpi"]
+    """One chart. x is the category / time / numeric axis, y the measures, series a second category
+    (stack, group, heatmap row, sunburst parent, sankey source). The optional fields serve one type each."""
+
+    type: ChartType
     x: str | None = None
     y: list[str] = Field(default_factory=list)
     series: str | None = None
     aggregation: Literal["none", "sum", "avg", "count", "min", "max"] = "none"
     title: str = ""
+    start: str | None = None          # gantt: start date column
+    end: str | None = None            # gantt: end date column
+    lat: str | None = None            # map: latitude column (else x is a known country / region name)
+    lon: str | None = None            # map: longitude column
+    bins: int | None = Field(default=None, ge=2, le=50)  # histogram: number of bins (default from the row count)
 
 
 class ReportSpec(Contract):
     title: str
     summary: str
     insights: list[Insight] = Field(default_factory=list)
-    chart: ChartSpec
+    chart: ChartSpec                                              # the main view: answers the request
     table_columns: list[str] = Field(default_factory=list)
+    extra_charts: list[ChartSpec] = Field(default_factory=list)   # further views the data supports
+
+    @property
+    def charts(self) -> list[ChartSpec]:
+        return [self.chart, *self.extra_charts]
 
 
 class VerificationCheck(Contract):
@@ -261,6 +285,7 @@ class ReportDefinition(Contract):
     masked_columns: list[str] = Field(default_factory=list)
     chart: ChartSpec
     table_columns: list[str] = Field(default_factory=list)
+    extra_charts: list[ChartSpec] = Field(default_factory=list)
     narrative_template: str = ""
     limit: int | None = None
     sort: list[SortSpec] = Field(default_factory=list)
@@ -314,7 +339,7 @@ class InterpretedRequest(Contract):
     time_scope: str
     sort: list[SortSpec]
     limit: int | None
-    output: Literal["table", "bar", "line", "pie", "kpi"] | None
+    output: ChartType | None
     ambiguities: list[str]
     undefined_terms: list[str]
     is_write_request: bool
@@ -367,12 +392,23 @@ class InsightDraft(Contract):
 
 
 class ChartDraft(Contract):
-    type: Literal["bar", "grouped_bar", "line", "pie", "table", "kpi"]
+    type: ChartType
     x: str
     y: list[str]
     series: str
     aggregation: Literal["none", "sum", "avg", "count", "min", "max"]
     title: str
+    start: str = ""      # gantt only
+    end: str = ""        # gantt only
+    lat: str = ""        # map only
+    lon: str = ""        # map only
+    bins: int = 0        # histogram only; 0 = automatic
+
+    def to_spec(self) -> ChartSpec:
+        return ChartSpec(type=self.type, x=self.x or None, y=list(self.y), series=self.series or None,
+                         aggregation=self.aggregation, title=self.title, start=self.start or None,
+                         end=self.end or None, lat=self.lat or None, lon=self.lon or None,
+                         bins=min(50, max(2, self.bins)) if self.bins else None)
 
 
 class VisualizerOutput(Contract):
@@ -383,13 +419,13 @@ class VisualizerOutput(Contract):
     insights: list[InsightDraft]
     chart: ChartDraft
     table_columns: list[str]
+    additional_charts: list[ChartDraft] = Field(default_factory=list)
 
     def to_spec(self) -> ReportSpec:
-        chart = self.chart
         return ReportSpec(
             title=self.title, summary=self.summary,
             insights=[Insight(text=i.text, claimed_values=list(i.claimed_values)) for i in self.insights],
-            chart=ChartSpec(type=chart.type, x=chart.x or None, y=list(chart.y), series=chart.series or None,
-                            aggregation=chart.aggregation, title=chart.title),
+            chart=self.chart.to_spec(),
             table_columns=list(self.table_columns),
+            extra_charts=[c.to_spec() for c in self.additional_charts],
         )

@@ -131,6 +131,26 @@ def test_prod_run_with_parameters_delivers_without_llm(delivered, tmp_path):
     assert completed[-1]["actor"] == "dave" and len(completed[-1]["definition_sha256"]) == 64
 
 
+def test_extra_charts_are_frozen_and_drawn_in_prod(env, tmp_path):  # noqa: F811
+    from tests.unit.test_workflow import VIS_OK
+
+    pie = {"type": "pie", "x": "segment", "y": ["aum"], "series": "", "aggregation": "none", "title": "AUM share"}
+    workflow, _, _ = env({"draft_sql": {"drafts": [{"sql": LITERAL_SQL, "rationale": "r", "assumptions": []}]},
+                          "visualize_report": dict(VIS_OK, additional_charts=[pie])})
+    status = workflow.start("AUM by segment as of 2024-12-31 above 1 million")
+    status = workflow.resume(status.request_id, {"decision": "approve", "actor": "alice"})
+    done = workflow.resume(status.request_id, {"decision": "approve", "actor": "bob"})
+    assert done.stage == "delivered", done.state.get("message")
+    config = workflow.config
+    manifest = load_manifest(config.path(config.settings.paths.exports_dir), config.app.app_id, done.request_id)
+    definition, _ = freeze(workflow, manifest)
+    assert [c.type for c in definition.extra_charts] == ["pie"]
+
+    run = ProdRunner(gateway=workflow.gateway, config=load_config()).run("aum_by_segment", {}, actor="dave")
+    assert [Path(p).name for p in run.chart_paths] == ["chart.png", "chart_2.png"]
+    assert {c.name: c.passed for c in run.verification.checks}["chart_values [chart 2]"]
+
+
 def test_parameter_validation(delivered):
     workflow, _, manifest = delivered
     definition, _ = freeze(workflow, manifest)

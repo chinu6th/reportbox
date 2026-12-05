@@ -1,0 +1,134 @@
+# What a business user is told when a request stops (escalates), and what to change for the next attempt.
+# Used by src/workflow/advice.py; shown in the studio and the CLI. Plain language, no SQL.
+#
+# Each problem: problem (what went wrong), fix (what to change), who acts:
+#   you          the requester changes the wording
+#   data owner   needs a policy or knowledge-base change
+#   system       the report writer erred and the checker stopped it: send the request again
+#   try later    the AI service was down or slow: rewording will not help
+# {placeholders} are filled in by the code. Domain words come from the application's glossary and policy
+# (src/config/vocabulary.py): {snapshot} (its time term, e.g. the snapshot date), {dimension} (a grouping);
+# column names are replaced by their glossary terms. No domain word is written here.
+version: advice-2
+
+headline_tried: "{count} candidate queries were written and checked, and none was safe and correct to run. "
+date_hint: "<a {snapshot}, e.g. 2024-12-31>"
+feedback_prefix: "An earlier wording of this request failed validation: "
+
+problems:
+  # ---- from the SQL safety checks (one per error code family)
+  balance_over_time:          # RB-SQL-009
+    who: you
+    problem: "{terms} is a balance: a value at one {snapshot}. {when}, which gives a wrong total."
+    when_no_period: "Your request has no date, so {terms} would be added up over every {snapshot} in the data"
+    when_period: "For \"{period}\", {terms} would be added up over several {snapshot} values"
+    fix: >-
+      Say which date: "{terms} as of 2024-12-31". For a period, ask for "{terms} at each {snapshot} of 2024"
+      (a trend) or "average {terms} per {snapshot} in 2024". Measures calculated from {terms} (ratios, margins) need
+      the date too.
+  blocked_field:              # RB-SQL-008
+    who: data owner
+    problem: "The request needs {names}, which the data policy does not allow in reports."
+    fix: >-
+      Leave out {names}, or ask for an aggregate instead (a count, or a breakdown by {dimension}).
+      If the report really needs them, ask the data owner to change the policy.
+  period_ignored:             # RB-SQL-011
+    who: you
+    problem: "The queries did not restrict the data to {wanted}, so they would report every period."
+    fix: "Write the period as exact dates, for example \"from 2024-01-01 to 2024-12-31\" or \"as of 2024-12-31\"."
+  measure_dropped:            # RB-SQL-010
+    who: you
+    problem: "The queries left out {dropped}."
+    fix: "Name each measure once, with its glossary term, and ask for fewer measures in one report."
+  unknown_field:              # RB-SQL-006 / RB-SQL-007
+    who: you
+    problem: >-
+      The queries looked for data that does not exist{missing}. This happens when a request combines many
+      measures and groupings, or uses a word the data does not have.
+    fix: >-
+      Use the glossary terms (Admin page) for every measure and grouping, and split a large request
+      (e.g. a scorecard) into smaller reports of one to three measures each.
+  invalid_sql:                # RB-SQL-001 .. 005
+    who: you
+    problem: "The system could not write a valid read-only query for this wording."
+    fix: "Ask one question per request, with fewer conditions; reports only read data."
+  database:                   # RB-DB-*
+    who: you
+    problem: "The database rejected the query or it took too long."
+    fix: "Narrow the request: a shorter period, fewer groupings, or a top-N limit (e.g. \"top 20\")."
+  too_broad:                  # more than 3 measures in one request
+    who: you
+    problem: "The request asks for {count} measures at once."
+    fix: "Ask for one to three measures per report; build a scorecard from several smaller reports."
+  unclear:                    # SQL failed for a reason not listed above
+    who: you
+    problem: "No valid query could be built for this wording."
+    fix: "Name the measure, how to group it, the period as dates, and any filter."
+
+  # ---- other escalations, recognised by a stable part of their message
+  service:
+    who: try later
+    match: ["SQL generation failed: [RB-LLM", "Report drafting failed"]
+    problem: "The AI service was slow or unavailable."
+    fix: "Rewording will not help. Try again in a few minutes; if it keeps failing, tell the administrator."
+  mapping:
+    who: you
+    match: ["No mapping of the request"]
+    problem: "The words in the request could not be matched to data fields."
+    fix: "Use the glossary terms (Admin page) for measures and groupings, and check the spelling."
+  low_score:
+    who: you
+    match: ["Best SQL candidate scored"]
+    problem: "The best query found matched the request only partly."
+    fix: >-
+      Be explicit: name the measure, how to group it, the period as dates, any filter, and a top-N if you
+      want a ranking.
+  undefined:
+    who: data owner
+    match: ["No approved definition exists"]
+    problem: "The request uses a term that has no approved definition."
+    fix: "Use a defined term instead, or ask the data owner to add a definition; a formula is never invented."
+  ambiguous:
+    who: you
+    match: ["still ambiguous"]
+    problem: "The request could still be read in more than one way."
+    fix: "Say exactly which measure, grouping and period you mean, as in the clarification questions."
+  grounding:
+    who: data owner
+    match: ["Cannot ground this request"]
+    problem: "The knowledge base has nothing that defines part of the request."
+    fix: "Use the glossary terms (Admin page), or ask the data owner to document the missing term."
+  rejected:
+    who: you
+    match: ["rejected"]
+    problem: "A reviewer rejected the result several times."
+    fix: "Rephrase using the reviewer's notes: name the measure, grouping, period and filters exactly."
+  verification:              # the verifier's failed checks are listed in {found}
+    who: system
+    match: ["still fails verification"]
+    problem: "The report was not released because {found}."
+    fix: >-
+      Your request is probably fine: the report writer made these mistakes and the checker stopped them.
+      Send it again; if it repeats, ask for fewer measures or name the chart (e.g. "as a bar chart").
+  verification_request:       # used instead when a failed check means the request itself must change
+    who: you
+    problem: "The report was not released because {found}."
+    fix: >-
+      Narrow the request so the result is complete: a top-N, fewer groupings or a shorter period;
+      if the result was empty, check the filters and dates.
+
+# verifier check -> what it means for a reader (src/reporting/verify.py)
+checks:
+  numbers_traceable: a number in the text could not be traced to the data
+  claimed_values: a number in an insight could not be traced to the data
+  ranking_claims: a 'highest' or 'lowest' statement named the wrong item
+  entity_values: a number was attributed to the wrong item
+  chart_shape: a chart type did not fit the data
+  chart_values: a chart showed values that differ from the data
+  columns_exist: a chart used a column the result does not have
+  dataset_complete: the result was cut off at the row limit, so totals would be incomplete
+  empty_result: insights were written about an empty result
+  ordering: the rows are not in the order the request asks for
+  row_limit: the result has more rows than the requested top-N
+# failed checks that mean the request itself has to change
+request_side_checks: [dataset_complete, empty_result]

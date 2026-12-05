@@ -9,7 +9,8 @@ Prompt file format::
     id: sql_generator.draft          # must equal the file name (without .yaml)
     version: 1.0.0                   # bump on every change
     description: ...
-    variables: [app_name, dialect]   # every variable the template uses
+    variables: [app_name, dialect]   # every variable the template uses; "domain" (the application's
+                                     # vocabulary, src/config/vocabulary.py) is filled in automatically
     output_schema: SQLCandidate      # optional: a model name in src/contracts.py
     system: |
       ...
@@ -149,6 +150,11 @@ class PromptRegistry:
     def render(self, prompt_id: str, **variables: Any) -> RenderedPrompt:
         loaded = self.get(prompt_id)
         template = loaded.template
+        if "domain" in template.variables and "domain" not in variables:
+            # the application's own terms (glossary + policy), so prompt examples are never hard-coded
+            from ..config.vocabulary import domain_vocabulary
+
+            variables["domain"] = domain_vocabulary()
         missing = sorted(set(template.variables) - set(variables))
         if missing:
             raise ReportBoxError(

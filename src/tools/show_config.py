@@ -1,7 +1,7 @@
 """Print the effective ReportBox configuration (secret values are never printed).
 
 Usage:
-    python -m src.tools.show_config [--app private_banking] [--agent sql_generator]
+    python -m src.tools.show_config [--app <app id>] [--agent sql_generator]
 """
 from __future__ import annotations
 

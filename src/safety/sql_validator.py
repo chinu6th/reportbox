@@ -111,7 +111,7 @@ def _balance_findings(qualified: exp.Expression, policy: Policy) -> list[str]:
 
     A scope is pinned when it groups by a snapshot column, or compares a snapshot column with
     something that is not another base-table column (a literal, a subquery, a CTE value). A plain
-    foreign-key join (fact.date_id = dim_date.date_id) does not pin anything.
+    foreign-key join (fact.date_id = calendar.date_id) does not pin anything.
     """
     findings: list[str] = []
     for scope in traverse_scope(qualified):

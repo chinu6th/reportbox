@@ -1,10 +1,15 @@
 """Load an application's controlled knowledge folder into chunks for the offline index.
 
+Every project document placed in ``knowledge/<app>/`` (subfolders included) grounds the answers.
 Recognised sources (any may be absent; at least one is required):
-- data_dictionary.yaml : one chunk per table and one per column       (doc_type: table / column)
-- glossary.yaml        : one chunk per business term                  (doc_type: glossary)
-- sample_queries.sql   : one chunk per "-- name:" query               (doc_type: sample_query)
-- *.md / *.txt         : heading-aware token chunks                   (doc_type: from file name)
+- data_dictionary.yaml   : one chunk per table and one per column       (doc_type: table / column)
+- glossary.yaml          : one chunk per business term                  (doc_type: glossary)
+- sample_queries.sql     : one chunk per "-- name:" query               (doc_type: sample_query)
+- links.yaml             : one chunk per project document link          (doc_type: link; links are not fetched)
+- *.md / *.txt / *.docx / *.pdf : heading-aware token chunks            (doc_type: from folder or file name)
+- *.xlsx / *.csv         : one chunk per row, "header: value; ..."      (mapping and lineage sheets)
+The doc_type of a document comes from a word in its folder or file name: mapping, lineage, architecture,
+dictionary, data_model, metrics, overview (e.g. lineage/orders_lineage.xlsx -> lineage); otherwise "document".
 policy.yaml and smoke_queries.yaml are configuration, not knowledge, and are skipped.
 User uploads are never read from here (P4).
 """
@@ -22,7 +27,16 @@ from ..observability.errors import RAG_BUILD, ReportBoxError
 from .chunker import section_chunks
 
 SKIP = {"policy.yaml", "smoke_queries.yaml"}
-MD_TYPES = {"data_model": "data_model", "metrics": "metric", "overview": "overview", "architecture": "overview"}
+# a word in the folder or file name -> doc_type (first match wins)
+DOC_TYPES = (("lineage", "lineage"), ("mapping", "mapping"), ("architecture", "architecture"),
+             ("dictionary", "dictionary"), ("data_model", "data_model"), ("metrics", "metric"),
+             ("overview", "overview"))
+TEXT_TYPES = (".md", ".txt")
+BINARY_TYPES = (".docx", ".pdf")
+TABLE_TYPES = (".xlsx", ".csv")
+MAX_FILE_MB = 50
+MAX_ROWS = 5000          # rows indexed per sheet; more is reported as a warning
+MAX_CELL = 300           # characters kept per cell
 
 
 @dataclass
@@ -133,12 +147,104 @@ def _sample_queries(path: Path, rel: str) -> list[Chunk]:
     return chunks
 
 
-def _document(path: Path, rel: str, chunk_tokens: int, overlap: int) -> list[Chunk]:
-    doc_type = MD_TYPES.get(path.stem, "document")
+def doc_type_of(key: str) -> str:
+    """'lineage/orders_lineage' -> 'lineage'; a word in the folder or file name decides."""
+    words = key.lower().replace("-", "_").replace(" ", "_")
+    return next((doc_type for word, doc_type in DOC_TYPES if word in words), "document")
+
+
+def _text_of(path: Path, warnings: list[str]) -> str:
+    """Text of a .md/.txt/.docx/.pdf file, read with the same safe readers as requirement documents."""
+    from ..intake.extract import _read_docx, _read_pdf, _read_text, normalise_text
+
+    data = path.read_bytes()
+    found: list[str] = []
+    suffix = path.suffix.lower()
+    text = _read_pdf(data, found) if suffix == ".pdf" else \
+        _read_docx(data, found) if suffix == ".docx" else _read_text(data, suffix)
+    warnings.extend(f"{path.name}: {w}" for w in found)
+    return normalise_text(text)
+
+
+def _document(path: Path, rel: str, key: str, chunk_tokens: int, overlap: int, warnings: list[str]) -> list[Chunk]:
+    doc_type = doc_type_of(key)
     return [
-        Chunk(id=f"{doc_type}:{path.stem}:{index}", doc_type=doc_type, source_path=rel, title=title, text=text)
-        for index, (title, text) in enumerate(section_chunks(path.read_text(encoding="utf-8"), chunk_tokens, overlap))
+        Chunk(id=f"{doc_type}:{key}:{index}", doc_type=doc_type, source_path=rel, title=title, text=text)
+        for index, (title, text) in enumerate(section_chunks(_text_of(path, warnings), chunk_tokens, overlap))
     ]
+
+
+def _sheets(path: Path) -> list[tuple[str, list[list[Any]]]]:
+    if path.suffix.lower() == ".csv":
+        import csv
+
+        raw = path.read_bytes()
+        text = next((raw.decode(e) for e in ("utf-8-sig", "cp1252") if _decodes(raw, e)), "")
+        return [(path.stem, list(csv.reader(text.splitlines())))]
+    from openpyxl import load_workbook
+
+    book = load_workbook(path, read_only=True, data_only=True)
+    try:
+        return [(sheet.title, [list(r) for r in sheet.iter_rows(values_only=True)]) for sheet in book.worksheets]
+    finally:
+        book.close()
+
+
+def _decodes(raw: bytes, encoding: str) -> bool:
+    try:
+        raw.decode(encoding)
+        return True
+    except UnicodeDecodeError:
+        return False
+
+
+def _cell(value: Any) -> str:
+    return " ".join(str(value).split())[:MAX_CELL] if value is not None else ""
+
+
+def _rows(path: Path, rel: str, key: str, warnings: list[str]) -> list[Chunk]:
+    """One chunk per row of a mapping / lineage / dictionary sheet: 'Source column: x; Target column: y'."""
+    doc_type = doc_type_of(key)
+    label = {"mapping": "Mapping", "lineage": "Data lineage", "dictionary": "Data dictionary"}.get(doc_type, "Table")
+    chunks = []
+    for sheet, rows in _sheets(path):
+        rows = [[_cell(v) for v in row] for row in rows]
+        rows = [row for row in rows if any(row)]
+        if len(rows) < 2:
+            continue
+        header = [h or f"column {i + 1}" for i, h in enumerate(rows[0])]
+        if len(rows) - 1 > MAX_ROWS:
+            warnings.append(f"{path.name} [{sheet}]: only the first {MAX_ROWS} of {len(rows) - 1} rows indexed")
+        for number, row in enumerate(rows[1:MAX_ROWS + 1], start=2):
+            pairs = "; ".join(f"{h}: {v}" for h, v in zip(header, row) if v)
+            chunks.append(Chunk(
+                id=f"{doc_type}:{key}:{sheet}:{number}", doc_type=doc_type, source_path=rel,
+                title=f"{path.name} [{sheet}] row {number}",
+                text=f"{label} ({path.name}, sheet {sheet}, row {number}): {pairs}",
+            ))
+    return chunks
+
+
+def _links(path: Path, rel: str) -> list[Chunk]:
+    """Project document links: indexed by title and description so answers can cite them (never fetched)."""
+    chunks = []
+    for index, link in enumerate(_yaml(path).get("links") or []):
+        if not link.get("title") or not link.get("url"):
+            raise ReportBoxError(RAG_BUILD, f"{path.name}: every link needs a title and a url", file=str(path))
+        kind = link.get("kind") or doc_type_of(link["title"])
+        chunks.append(Chunk(
+            id=f"link:{index}:{link['title'].lower().replace(' ', '_')[:60]}", doc_type="link", source_path=rel,
+            title=link["title"],
+            text=(f"Project document: {link['title']} ({kind})\nLink: {link['url']}\n"
+                  f"{link.get('description', '')}").strip(),
+        ))
+    return chunks
+
+
+def _knowledge_files(knowledge_dir: Path) -> list[Path]:
+    return sorted(p for p in knowledge_dir.rglob("*")
+                  if p.is_file() and p.name not in SKIP and not any(part.startswith((".", "~$"))
+                                                                     for part in p.relative_to(knowledge_dir).parts))
 
 
 def load_knowledge(knowledge_dir: Path, root: Path, chunk_tokens: int, overlap: int) -> KnowledgeLoad:
@@ -147,18 +253,36 @@ def load_knowledge(knowledge_dir: Path, root: Path, chunk_tokens: int, overlap: 
     chunks: list[Chunk] = []
     sources: list[dict[str, Any]] = []
     warnings: list[str] = []
-    for path in sorted(p for p in knowledge_dir.iterdir() if p.is_file() and p.name not in SKIP):
+    for path in _knowledge_files(knowledge_dir):
         rel = path.relative_to(root).as_posix() if path.is_relative_to(root) else str(path)
-        if path.name == "data_dictionary.yaml":
-            found = _dictionary(path, rel, warnings)
-        elif path.name == "glossary.yaml":
-            found = _glossary(path, rel)
-        elif path.suffix == ".sql":
-            found = _sample_queries(path, rel)
-        elif path.suffix in (".md", ".txt"):
-            found = _document(path, rel, chunk_tokens, overlap)
-        else:
-            warnings.append(f"{path.name} skipped (unsupported knowledge file type)")
+        key = path.relative_to(knowledge_dir).with_suffix("").as_posix()  # 'overview', 'lineage/orders'
+        suffix = path.suffix.lower()
+        if path.stat().st_size > MAX_FILE_MB * 1024 * 1024:
+            warnings.append(f"{key}{suffix} skipped (larger than {MAX_FILE_MB} MB)")
+            continue
+        try:
+            if path.name == "data_dictionary.yaml":
+                found = _dictionary(path, rel, warnings)
+            elif path.name == "glossary.yaml":
+                found = _glossary(path, rel)
+            elif path.name == "links.yaml":
+                found = _links(path, rel)
+            elif suffix == ".sql":
+                found = _sample_queries(path, rel)
+            elif suffix in TEXT_TYPES + BINARY_TYPES:
+                found = _document(path, rel, key, chunk_tokens, overlap, warnings)
+            elif suffix in TABLE_TYPES:
+                found = _rows(path, rel, key, warnings)
+            else:
+                warnings.append(f"{key}{suffix} skipped (unsupported knowledge file type)")
+                continue
+        except ReportBoxError as error:
+            if error.code == RAG_BUILD:
+                raise
+            warnings.append(f"{key}{suffix} skipped ({error.message})")  # e.g. an encrypted or scanned PDF
+            continue
+        except Exception as error:  # noqa: BLE001 - a damaged spreadsheet must not stop the whole build
+            warnings.append(f"{key}{suffix} skipped ({type(error).__name__}: {error})")
             continue
         chunks.extend(found)
         sources.append({"path": rel, "sha256": _sha(path), "chunks": len(found)})
@@ -180,5 +304,5 @@ def load_knowledge(knowledge_dir: Path, root: Path, chunk_tokens: int, overlap: 
 def file_hashes(knowledge_dir: Path, root: Path) -> dict[str, str]:
     return {
         (p.relative_to(root).as_posix() if p.is_relative_to(root) else str(p)): _sha(p)
-        for p in sorted(knowledge_dir.iterdir()) if p.is_file() and p.name not in SKIP
+        for p in _knowledge_files(knowledge_dir)
     } if knowledge_dir.is_dir() else {}

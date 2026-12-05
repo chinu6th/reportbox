@@ -1,7 +1,7 @@
 """Freeze a delivered report into the catalog (DEV/UAT; needs the database, no LLM).
 
-    python -m src.tools.freeze_report <request_id> --report-id top_customers_by_aum \
-        --param as_of=date:2024-12-31 --param min_aum=number:10000000 --actor alice
+    python -m src.tools.freeze_report <request_id> --report-id top_items_report \
+        --param as_of=date:2024-12-31 --param min_value=number:10000000 --actor alice
 
 Each --param names a literal of the approved SQL (its value becomes the default) that PROD users
 may change. Freezing re-runs the SQL with the defaults and refuses unless it reproduces the
@@ -21,12 +21,12 @@ from ..reporting.freeze import freeze_report, load_manifest, parse_parameter
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Freeze a delivered ReportBox report into the catalog.")
     parser.add_argument("request_id", help="request id of the delivered report")
-    parser.add_argument("--report-id", required=True, help="catalog id, e.g. top_customers_by_aum")
+    parser.add_argument("--report-id", required=True, help="catalog id, e.g. top_items_report")
     parser.add_argument("--param", action="append", default=[], metavar="NAME=TYPE:DEFAULT",
                         help="types: string, integer, number, date, boolean")
     parser.add_argument("--actor", required=True, help="who freezes (recorded in the audit)")
     parser.add_argument("--description", default="")
-    parser.add_argument("--title", help="report title; may use parameters, e.g. 'Top customers as of {{ as_of }}'")
+    parser.add_argument("--title", help="report title; may use parameters, e.g. 'Top 10 as of {{ as_of }}'")
     parser.add_argument("--no-activate", action="store_true", help="add the version without making it active")
     args = parser.parse_args(argv)
     setup_logging()

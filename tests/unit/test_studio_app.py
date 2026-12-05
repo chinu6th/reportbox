@@ -65,7 +65,7 @@ def test_scenario_1_through_the_studio(studio, tmp_path):
     assert {"interpret", "ground", "generate_sql", "approve_sql", "execute", "visualize", "verify",
             "approve_report", "deliver"} <= set(steps["step"])
     assert steps["duration_ms"].notna().all()
-    assert any("visualizer.spec 1.0.0" in c.value for c in at.caption)  # prompt versions
+    assert any("visualizer.spec 1.3.0" in c.value for c in at.caption)  # prompt versions
     assert any("fake:scripted" in c.value for c in at.caption)         # model per agent
 
     at.switch_page("app_pages/admin.py").run()
@@ -94,3 +94,45 @@ def test_clarification_and_refusal_in_the_studio(studio):
     at.text_area(key="req_text").set_value("Delete closed accounts")
     submit(at, "Start")
     assert at.error and "Writes are not allowed" in at.error[0].value
+
+
+def test_an_escalation_explains_what_to_change_and_offers_a_wording(env):  # noqa: F811
+    bad = {"drafts": [{"sql": "DROP TABLE public.dim_customer", "rationale": "x", "assumptions": []}]}
+    workflow, model, adapter = env({"draft_sql": bad, "repair_sql": {"sql": "DELETE FROM public.dim_customer",
+                                                                      "rationale": "x", "assumptions": []}})
+    support.WORKFLOW_FACTORY = lambda: workflow
+    support.get_workflow.clear()
+    try:
+        at = AppTest.from_file(APP, default_timeout=90)
+        at.run()
+        at.text_input(key="reviewer").set_value("alice")
+        at.text_area(key="req_text").set_value("Top customers")
+        submit(at, "Start")
+        request_id = at.session_state.request_id
+        assert workflow.status(request_id).stage == "escalated"
+        assert "candidate queries were written and checked" in at.warning[0].value
+        markdown = " ".join(m.value for m in at.markdown)
+        assert "What to change" in markdown and "valid read-only query" in markdown
+        assert "How the request was read" in markdown
+        suggestion = workflow.status(request_id).payload["diagnosis"]["suggestion"]
+        assert any(c.value == suggestion for c in at.code)
+        submit(at, "Use this wording")
+        assert at.text_area(key=f"rephrase_{request_id}").value == suggestion
+        assert any("Technical details" in e.label for e in at.expander)
+    finally:
+        support.WORKFLOW_FACTORY = lambda: support.ReportWorkflow(config=support.get_config())
+        support.get_workflow.clear()
+
+
+def test_any_wording_becomes_a_valid_report_id_and_errors_name_the_field():
+    from pydantic import ValidationError
+
+    from src.contracts import ParameterSpec
+    from src.ui.support import to_report_id, validation_message
+
+    assert to_report_id("My Report") == "my_report"
+    assert to_report_id("  Sales by Region (2024)! ") == "sales_by_region_2024"
+    assert to_report_id("2024 plan") == "report_2024_plan" and to_report_id("") == "report"
+    with pytest.raises(ValidationError) as error:
+        ParameterSpec(name="As Of", type="date")
+    assert validation_message(error.value).startswith("name: String should match pattern")

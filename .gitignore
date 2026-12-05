@@ -229,3 +229,6 @@ data/uploads/
 
 # Office lock files (created while a document is open)
 ~$*
+
+# ReportBox: the application chosen on this installation (Setup page)
+config/active_app.local

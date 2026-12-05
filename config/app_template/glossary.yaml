@@ -1,0 +1,9 @@
+# Business glossary: this domain's own words, mapped to the data. One knowledge chunk per term.
+# Each term:
+#   term        the word the business uses
+#   synonyms    other words for it
+#   maps_to     schema.table.column (or schema.table for a thing reported on)
+#   kind        measure | dimension | entity | time
+#   definition  what it means, including how it may be totalled
+# `ambiguous: true` makes the assistant ask the requester instead of guessing.
+# Prompts, messages and examples use these terms; nothing domain-specific is in the code.

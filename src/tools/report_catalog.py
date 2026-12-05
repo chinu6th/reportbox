@@ -1,7 +1,7 @@
 """Inspect the frozen-report catalog and switch active versions (rollback). Definitions are never edited.
 
     python -m src.tools.report_catalog list
-    python -m src.tools.report_catalog activate top_customers_by_aum 1.0.0 --actor alice
+    python -m src.tools.report_catalog activate top_items_report 1.0.0 --actor alice
 """
 from __future__ import annotations
 

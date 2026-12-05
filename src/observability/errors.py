@@ -40,6 +40,7 @@ CFG_INVALID = register("RB-CFG-001", "Configuration is invalid", "Fix the file a
 CFG_SECRET_MISSING = register("RB-CFG-002", "Required secret is not set", "Add the named variable to .env and restart.")
 CFG_ADAPTER_UNAVAILABLE = register("RB-CFG-003", "Database adapter is not available", "Use an adapter listed in docs/adapter_matrix.md.")
 CFG_APP_NOT_FOUND = register("RB-CFG-004", "Application profile not found", "Create config/apps/<app>.yaml or fix active_app.")
+CFG_APP_NOT_SET = register("RB-CFG-006", "No application is set up yet", "Create or choose one on the studio Setup page, or run python -m src.tools.new_app.")
 CFG_AGENT_UNKNOWN = register("RB-CFG-005", "Agent has no LLM profile", "Add the agent under agents: in config/llm.yaml.")
 
 # --- LLM ---------------------------------------------------------------------
@@ -63,7 +64,7 @@ SQL_FUNCTION = register("RB-SQL-005", "Forbidden database function", "Remove the
 SQL_TABLE = register("RB-SQL-006", "Table is unknown or not allowed", "Use only tables of the allowlisted schemas.")
 SQL_COLUMN = register("RB-SQL-007", "Column is unknown or ambiguous", "Use existing columns and qualify ambiguous ones.")
 SQL_POLICY = register("RB-SQL-008", "Column is blocked by the data policy", "Remove the column or request a policy change.")
-SQL_MAPPING = register("RB-SQL-010", "SQL does not use the columns chosen for the request", "Use the mapped columns (e.g. revenue, not AUM) or choose another mapping.")
+SQL_MAPPING = register("RB-SQL-010", "SQL does not use the columns chosen for the request", "Use the mapped columns, not a similar measure copied from a sample query, or choose another mapping.")
 SQL_PERIOD = register("RB-SQL-011", "SQL ignores the period the request asked for", "Filter on the requested year or date.")
 SQL_BALANCE = register("RB-SQL-009", "Balance aggregated across dates or row by row", "Total the balance per snapshot date first.")
 

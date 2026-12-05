@@ -95,7 +95,7 @@ _IDENTIFIER = re.compile(r"[a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)*")
 def unknown_references(target: str, allowed: set[str]) -> list[str]:
     """Schema objects in a mapping target that are not in the context. A target may be a plain
     table.column, or an expression over columns written with full names, aliases or bare column
-    names, e.g. count(distinct c.customer_id). A target that names no column at all counts as
+    names, e.g. count(distinct t.item_id). A target that names no column at all counts as
     unknown (except COUNT(*)); so does any column name that exists in none of the context tables."""
     text = re.sub(r"'[^']*'", " ", target.strip().lower())  # ignore string literals
     tokens = [m.group(0) for m in _IDENTIFIER.finditer(text)

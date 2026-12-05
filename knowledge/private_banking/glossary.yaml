@@ -1,58 +1,73 @@
 # Business glossary: maps business language to data. One RAG chunk per term.
 # `ambiguous: true` terms must trigger a clarification question instead of a guess.
+# `kind` (measure | dimension | entity | time) lets prompts and messages use this domain's own words
+# as examples (src/config/vocabulary.py); balances are the measures listed in policy.yaml balance_columns.
 version: pb-glossary-1
 terms:
   - term: AUM
     synonyms: [assets under management, assets, portfolio value, holdings, balance, wealth managed]
     maps_to: public.fact_portfolio.aum_value
+    kind: measure
     definition: Market value of client positions at a snapshot date. A balance; never summed across dates.
   - term: revenue
     synonyms: [fees, commissions, income, investment income, earnings, fee income]
     maps_to: public.fact_portfolio.revenue
+    kind: measure
     definition: Fees and commissions earned during the month. A flow; sum over the period.
   - term: NNA
     synonyms: [net new assets, net new money, net flows, inflows minus outflows, net inflow]
     maps_to: public.fact_portfolio.nna_value
+    kind: measure
     definition: Client inflows minus outflows during the month. A flow; negative means net outflow.
   - term: customer
     synonyms: [client, account holder, investor]
     maps_to: public.dim_customer
+    kind: entity
     definition: A private banking client. Count with COUNT(DISTINCT customer_id).
   - term: segment
     synonyms: [client segment, client tier, HNW, UHNW, high net worth, ultra high net worth, retail]
     maps_to: public.dim_customer.segment
+    kind: dimension
     definition: Customer business segment with values Retail, HNW and UHNW.
   - term: domicile
     synonyms: [country, country of residence, residence, location of client]
     maps_to: public.dim_customer.domicile
+    kind: dimension
     definition: Customer country of residence.
   - term: risk profile
     synonyms: [risk appetite, investor profile, risk tolerance]
     maps_to: public.dim_customer.risk_profile
+    kind: dimension
     definition: Customer risk appetite with values Conservative, Balanced and Aggressive.
   - term: relationship manager
     synonyms: [RM, banker, advisor, adviser, client advisor]
     maps_to: public.dim_relationship_manager
+    kind: entity
     definition: Employee who serves clients. Linked to clients only through fact_portfolio.rm_id.
   - term: region
     synonyms: [coverage region, geography, APAC, EMEA, Americas]
     maps_to: public.dim_relationship_manager.region
+    kind: dimension
     definition: Coverage region of the relationship manager with values APAC, EMEA and Americas.
   - term: product type
     synonyms: [asset class, product category, equity, bond, fund]
     maps_to: public.dim_product.product_type
+    kind: dimension
     definition: Product category with values Equity, Fund and Bond.
   - term: product risk
     synonyms: [risk level, product risk level, risk rating]
     maps_to: public.dim_product.risk_level
+    kind: dimension
     definition: Product risk classification with values Low, Medium and High.
   - term: account status
     synonyms: [active account, closed account, dormant]
     maps_to: public.dim_account.status
+    kind: dimension
     definition: Account status with values Active and Closed. There is no Dormant status in the data.
   - term: month-end
     synonyms: [month, monthly, period end, snapshot, as of, latest month, quarter, year]
     maps_to: public.dim_date.full_date
+    kind: time
     definition: Snapshot dates are month-end dates in dim_date. Filter on full_date, year, quarter or month.
   - term: best customers
     synonyms: [top customers, most valuable clients, biggest clients, key clients]

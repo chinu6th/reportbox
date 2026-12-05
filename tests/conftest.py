@@ -5,6 +5,7 @@ with fresh config, logging and prompt caches.
 """
 from __future__ import annotations
 
+import os
 import shutil
 from pathlib import Path
 from typing import Any, Callable
@@ -13,6 +14,10 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+
+# the product ships with no active application; tests run against the Private Banking sample
+# (set for the whole session too, so module-scoped fixtures that load the config see it)
+os.environ.setdefault("RB__SETTINGS__ACTIVE_APP", "private_banking")
 
 
 @pytest.fixture(autouse=True)
@@ -26,6 +31,8 @@ def isolated_runtime(tmp_path, monkeypatch):
     monkeypatch.setenv("RB__SETTINGS__PATHS__EXPORTS_DIR", str(tmp_path / "exports"))
     monkeypatch.setenv("RB__SETTINGS__PATHS__REPORTS_DIR", str(tmp_path / "reports"))
     monkeypatch.setenv("RB__SETTINGS__LOGGING__CONSOLE", "false")
+    # the product ships with no active application; tests run against the Private Banking sample
+    monkeypatch.setenv("RB__SETTINGS__ACTIVE_APP", "private_banking")
     reset_config()
     reset_logging()
     reset_prompt_registry()
@@ -42,6 +49,7 @@ def config_dir(tmp_path, monkeypatch) -> Path:
 
     target = tmp_path / "config"
     shutil.copytree(ROOT / "config", target)
+    (target / "active_app.local").unlink(missing_ok=True)  # not the developer's own choice of application
     monkeypatch.setenv("RB_CONFIG_DIR", str(target))
     reset_config()
     return target

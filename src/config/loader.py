@@ -20,12 +20,13 @@ import yaml
 from dotenv import load_dotenv
 from pydantic import ValidationError
 
-from ..observability.errors import CFG_APP_NOT_FOUND, ConfigError
+from ..observability.errors import CFG_APP_NOT_FOUND, CFG_APP_NOT_SET, ConfigError
 from .schemas import ReportBoxConfig
 
 ROOT = Path(__file__).resolve().parents[2]
 ENV_PREFIX = "RB__"
 SECTIONS = ("settings", "llm", "databases", "app")
+LOCAL_APP_FILE = "active_app.local"   # this installation's chosen application (git-ignored)
 
 
 def config_dir() -> Path:
@@ -100,9 +101,12 @@ def load_config(app: str | None = None) -> ReportBoxConfig:
         "llm": _read_yaml(directory / "llm.yaml"),
         "databases": _read_yaml(directory / "databases.yaml"),
     }
-    app_id = app or overrides.get("settings", {}).get("active_app") or raw["settings"].get("active_app")
+    app_id = (app or overrides.get("settings", {}).get("active_app") or saved_active_app()
+              or raw["settings"].get("active_app"))
     if not app_id:
-        raise ConfigError("settings.active_app is not set")
+        raise ConfigError("No application is set up yet. Create or choose one on the studio Setup page "
+                          "(streamlit run src/ui/app.py), or run: python -m src.tools.new_app",
+                          code=CFG_APP_NOT_SET, available=list_apps())
 
     app_file = directory / "apps" / f"{app_id}.yaml"
     if not app_file.exists():
@@ -147,6 +151,24 @@ def set_active_app(app_id: str) -> ReportBoxConfig:
     os.environ["RB__SETTINGS__ACTIVE_APP"] = app_id
     reset_config()
     return config
+
+
+def _local_choice() -> Path:
+    """This installation's chosen application: one line, git-ignored, so settings.yaml ships blank."""
+    return config_dir() / LOCAL_APP_FILE
+
+
+def saved_active_app() -> str:
+    path = _local_choice()
+    return path.read_text(encoding="utf-8").strip() if path.is_file() else ""
+
+
+def save_active_app(app_id: str) -> ReportBoxConfig:
+    """Make ``app_id`` the application of this installation (saved in config/active_app.local),
+    then switch to it in this process. Precedence: RB__SETTINGS__ACTIVE_APP, this file, settings.yaml."""
+    config = load_config(app_id)  # validates before anything is written
+    _local_choice().write_text(f"{app_id}\n", encoding="utf-8")
+    return set_active_app(app_id)
 
 
 def apply_tracing_env(config: ReportBoxConfig) -> None:

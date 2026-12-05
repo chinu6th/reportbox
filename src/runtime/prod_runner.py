@@ -6,7 +6,7 @@
     -> deterministic chart + narrative -> invariants (Agent D's checks) -> PDF/CSV/XLSX -> audit
 
     python -m src.runtime.prod_runner list
-    python -m src.runtime.prod_runner run top_customers_by_aum --param as_of=2024-06-30 --param min_aum=5000000
+    python -m src.runtime.prod_runner run top_items_report --param as_of=2024-06-30 --param min_value=5000000
 """
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ from ..contracts import (
 from ..observability import Event, ReportBoxError, log_event, new_request_id, request_context, setup_logging
 from ..observability.errors import PROD_ENVIRONMENT, PROD_PARAMETER, VERIFY_FAILED
 from ..reporting.catalog import app_reports_dir, definition_path, file_sha256, list_reports, load_definition
-from ..reporting.charts import render_chart
+from ..reporting.charts import render_charts
 from ..reporting.dataset import mask_rows, pick_label_column
 from ..reporting.exports import ReportPackage, write_outputs
 from ..reporting.narrative import params_text, render, render_title
@@ -47,7 +47,8 @@ class ProdRun:
     narrative: str
     verification: VerificationResult
     files: list[dict] = field(default_factory=list)
-    chart_path: str = ""
+    chart_path: str = ""                                       # main chart
+    chart_paths: list[str] = field(default_factory=list)      # every chart drawn, main first
 
 
 def coerce_parameters(definition: ReportDefinition, raw: dict[str, Any] | None) -> dict[str, Any]:
@@ -175,15 +176,16 @@ class ProdRunner:
                            label_column=label)
         title = render_title(definition.title, params)
         spec = ReportSpec(title=title, summary=narrative, insights=[], chart=definition.chart,
-                          table_columns=definition.table_columns)
+                          table_columns=definition.table_columns, extra_charts=definition.extra_charts)
         out_dir = (self.config.path(self.config.settings.paths.exports_dir) / definition.app_id / "prod"
                    / definition.report_id / request_id)
-        chart_path, plotted = render_chart(spec.chart, rows, out_dir / "chart.png",
-                                           dpi=self.config.settings.delivery.chart_dpi)
+        paths, drawn = render_charts(spec.charts, rows, out_dir, "chart", dpi=self.config.settings.delivery.chart_dpi)
+        chart_path, plotted = paths[0], drawn[0]
         requirement = Requirement(request_id=request_id, app_id=definition.app_id, title=title,
                                   intent=definition.description or definition.title, limit=definition.limit,
                                   sort=definition.sort)
         checked = verify_report(spec, rows, result.columns, truncated=result.truncated, plotted=plotted,
+                                extra_plotted=drawn[1:],
                                 requirement=requirement, context_text=params_text(params),
                                 tolerance=self.config.settings.verifier.numeric_tolerance)
         verification = VerificationResult(passed=checked.passed, checks=[frozen_columns, *checked.checks],
@@ -196,7 +198,8 @@ class ProdRunner:
             request_text=(f"Frozen from request {definition.source_request_id}, which asked: "
                           f"\"{definition.description or definition.title}\""), spec=spec, columns=result.columns, rows=rows,
             sql=definition.sql, sql_hash=definition.sql_hash, verification=verification,
-            approvals=definition.approvals, chart_path=chart_path, masked_columns=masked,
+            approvals=definition.approvals, chart_path=chart_path,
+            extra_chart_paths=[p for p in paths[1:] if p], masked_columns=masked,
             policy_version=policy.version, parameters=params,
             report_ref=f"{definition.report_id} v{definition.version}",
             run_meta={"environment": self.config.settings.environment, "adapter": gateway.adapter_name,
@@ -215,7 +218,7 @@ class ProdRunner:
                   files=[f["path"] for f in files])
         return ProdRun(request_id=request_id, definition=definition, parameters=params, columns=result.columns,
                        rows=rows, narrative=narrative, verification=verification, files=files,
-                       chart_path=str(chart_path or ""))
+                       chart_path=str(chart_path or ""), chart_paths=[str(p) for p in paths if p])
 
 
 def _parse_params(items: list[str]) -> dict[str, str]:

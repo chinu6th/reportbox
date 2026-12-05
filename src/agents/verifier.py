@@ -12,10 +12,10 @@ from ..reporting.verify import verify_report
 
 
 def verify(spec: ReportSpec, result: dict, *, plotted: dict, requirement: Requirement | None,
-           context_text: str = "", tolerance: float = 0.005) -> VerificationResult:
+           context_text: str = "", tolerance: float = 0.005, extra_plotted: list[dict] | None = None) -> VerificationResult:
     outcome = verify_report(spec, result["rows"], result["columns"], truncated=result.get("truncated", False),
-                            plotted=plotted, requirement=requirement, context_text=context_text,
-                            tolerance=tolerance)
+                            plotted=plotted, extra_plotted=extra_plotted, requirement=requirement,
+                            context_text=context_text, tolerance=tolerance)
     failed = [c.name for c in outcome.checks if not c.passed]
     if outcome.passed:
         log_event(Event.VERIFIER_PASSED, f"{len(outcome.checks)} checks passed", checks=len(outcome.checks))

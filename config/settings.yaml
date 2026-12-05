@@ -4,7 +4,10 @@
 #   RB__SETTINGS__<KEY>__<SUBKEY>=value   e.g. RB__SETTINGS__ENVIRONMENT=uat
 
 environment: dev            # dev | uat | prod  (prod requires llm.enabled: false)
-active_app: private_banking # file name in config/apps/ (without .yaml)
+active_app: ""               # default application: file name in config/apps/ (without .yaml). Ships blank.
+                            # Choosing one on the studio Setup page (or python -m src.tools.new_app) saves it
+                            # in config/active_app.local (git-ignored), which takes precedence over this value.
+                            # config/apps/ may hold sample applications you can choose.
 
 paths:                      # relative paths are resolved from the project root
   logs_dir: logs
@@ -75,6 +78,7 @@ verifier:                   # Agent D (deterministic, no LLM)
 visualizer:                 # Agent C
   sample_rows: 50           # data rows shown to the LLM; computed facts cover the whole dataset
   max_insights: 5
+  max_charts: 4             # main chart + up to 3 extra views when the data has several dimensions (1 = one chart)
 
 delivery:
   formats: [pdf, csv, xlsx] # written to exports/<app>/<request_id>/ after the report is approved

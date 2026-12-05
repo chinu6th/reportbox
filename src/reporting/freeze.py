@@ -38,7 +38,7 @@ def load_manifest(exports_dir: Path, app_id: str, request_id: str) -> dict:
 
 
 def parse_parameter(text: str) -> ParameterSpec:
-    """'as_of=date:2024-12-31' or 'min_aum=number:10000000' (value = default = the approved literal)."""
+    """'as_of=date:2024-12-31' or 'min_value=number:10000000' (value = default = the approved literal)."""
     try:
         name, rest = text.split("=", 1)
         kind, default = rest.split(":", 1)
@@ -151,7 +151,7 @@ def _freeze(manifest: dict, *, report_id: str, parameters: list[ParameterSpec], 
         title=title or template_title(spec.title, parameters), description=description or manifest.get("request_text", ""),
         adapter=gateway.adapter_name, dialect=gateway.dialect, sql=sql, sql_hash=sha256_text(sql),
         parameters=parameters, columns=result.columns, masked_columns=masked, chart=spec.chart,
-        table_columns=spec.table_columns,
+        table_columns=spec.table_columns, extra_charts=spec.extra_charts,
         narrative_template=narrative_template or default_template(spec.chart, data.numeric_columns(), label),
         limit=manifest.get("limit"), sort=[SortSpec.model_validate(s) for s in manifest.get("sort", [])],
         approvals=approvals, prompt_versions=meta.get("prompt_versions", {}),

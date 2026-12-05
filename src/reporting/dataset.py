@@ -108,7 +108,7 @@ class DatasetProfile:
     label_column: str | None = None
     counts: dict[str, dict[str, int]] = field(default_factory=dict)
     # {(category column, measure column): {category value: sum}} - only when 2+ category columns exist,
-    # e.g. NNA by product type and risk level -> NNA per product type
+    # e.g. a measure by two categories -> its total per value of each category
     subtotals: dict[tuple[str, str], dict[str, float]] = field(default_factory=dict)
 
     def kinds(self) -> dict[str, str]:
@@ -218,3 +218,37 @@ def mask_rows(rows: list[dict], columns: list[str], mode: str) -> list[dict]:
 
     masked_set = set(columns)
     return [{k: (mask(v) if k in masked_set else v) for k, v in row.items()} for row in rows]
+
+
+# --------------------------------------------------------------------------- chart helpers
+# Shared by the chart code and the verifier: formatting and conventions only. Each side computes the
+# plotted values on its own, so a wrong number on a chart is still caught.
+def default_bins(count: int) -> int:
+    """Histogram bins when the chart does not set them: Sturges' rule, kept between 5 and 20."""
+    return max(5, min(20, math.ceil(math.log2(max(count, 1))) + 1))
+
+
+def bin_labels(edges: list[float]) -> list[str]:
+    """'0-10', '10-20', ... one label per bin; [5, 5] (all values equal) gives one bin '5'."""
+    if len(edges) == 2 and edges[0] == edges[1]:
+        return [_edge(edges[0])]
+    return [f"{_edge(a)}-{_edge(b)}" for a, b in zip(edges, edges[1:])]
+
+
+def _edge(value: float) -> str:
+    magnitude = abs(value)
+    for limit, suffix in ((1e9, "B"), (1e6, "M"), (1e3, "K")):
+        if magnitude >= limit:
+            return f"{value / limit:,.3g}{suffix}"
+    return f"{value:,.3g}" if not float(value).is_integer() else f"{int(value):,}"
+
+
+def to_day(value: Any) -> float | None:
+    """A gantt bound as a number: an ISO date becomes its day number (date.toordinal); a number stays."""
+    if is_number(value):
+        return float(value)
+    if isinstance(value, str) and ISO_DATE.match(value):
+        from datetime import date
+
+        return float(date.fromisoformat(value[:10]).toordinal())
+    return None

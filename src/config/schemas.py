@@ -151,6 +151,7 @@ class VerifierConfig(_Strict):
 class VisualizerConfig(_Strict):
     sample_rows: int = Field(50, ge=1, le=500)  # data rows shown to the LLM (facts cover the rest)
     max_insights: int = Field(5, ge=1, le=10)
+    max_charts: int = Field(4, ge=1, le=8)     # charts per report: the main one plus extra views (1 = main only)
 
 
 class DeliveryConfig(_Strict):
@@ -167,7 +168,7 @@ class McpConfig(_Strict):
 
 class Settings(_Strict):
     environment: Literal["dev", "uat", "prod"] = "dev"
-    active_app: str
+    active_app: str = ""   # blank until an application is created or chosen
     paths: PathsConfig = Field(default_factory=PathsConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
     tracing: TracingConfig = Field(default_factory=TracingConfig)
