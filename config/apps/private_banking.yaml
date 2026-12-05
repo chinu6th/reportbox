@@ -1,0 +1,17 @@
+# Application profile: Private Banking Analytics (first sample application).
+# A new application = a new file like this + its knowledge folder + an offline index build.
+
+app_id: private_banking
+display_name: Private Banking Analytics
+database_profile: pb_postgres                 # from config/databases.yaml
+knowledge_dir: knowledge/private_banking      # controlled RAG sources (Phase 3)
+rag_collection: private_banking
+prompt_set: default                           # or a folder name under prompts/ with overrides
+policy_file: knowledge/private_banking/policy.yaml
+glossary_file: knowledge/private_banking/glossary.yaml
+
+# Optional per-application LLM overrides, merged over config/llm.yaml, e.g.:
+# llm:
+#   defaults:
+#     provider: ollama
+#     model: <local model name>

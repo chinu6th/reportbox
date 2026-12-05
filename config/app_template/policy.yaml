@@ -1,0 +1,7 @@
+# Data policy, enforced by the SQL validator (before approval and again just before execution).
+# Columns are written table.column or schema.table.column.
+#   denied_columns    never allowed in a query
+#   pii_columns       allowed, but masked in every report (pii_masking: pseudonym | redact | none)
+#   balance_columns   values at a point in time: never summed across snapshot dates
+#   snapshot_columns  the columns that identify one snapshot date
+# Bump `version` on every change; it is recorded on every validation.

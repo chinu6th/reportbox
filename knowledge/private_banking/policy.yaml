@@ -1,0 +1,28 @@
+# Data policy for the Private Banking sample application.
+# Read by src/safety/policy.py; enforced by the SQL validator (before approval and again in the MCP server).
+# Bump `version` on every change; it is recorded on every validation result and audit event.
+
+version: pb-policy-3
+
+# Never allowed in a query (validation fails with RB-SQL-008). None for now.
+denied_columns: []
+
+# Allowed in queries, but flagged on the validation result. Result columns derived from them are
+# masked before the report is built (the LLM, chart, PDF, CSV and XLSX never see the real values).
+pii_columns:
+  - dim_customer.name
+pii_masking: pseudonym      # pseudonym (stable token per value) | redact | none
+
+# Extra functions to block on top of the built-in PostgreSQL denylist.
+denied_functions: []
+
+# Metric semantics (RB-SQL-009). AUM is a point-in-time balance: it may only be summed within one
+# snapshot date, and averages over time must average per-date totals, not individual rows.
+balance_columns:
+  - fact_portfolio.aum_value
+
+# Columns that identify one snapshot date (grouping by them, or filtering them to one value, pins a query).
+snapshot_columns:
+  - dim_date.full_date
+  - dim_date.date_id
+  - fact_portfolio.date_id

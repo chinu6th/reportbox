@@ -1,0 +1,42 @@
+# ReportBox LLM configuration (P1). No provider or model name appears in code.
+# Every agent that calls an LLM must have an entry under `agents`
+# (an empty entry {} means "use defaults").
+# Override any value with RB__LLM__<KEY>__..., e.g. RB__LLM__AGENTS__SQL_GENERATOR__MODEL=...
+# An application profile (config/apps/<app>.yaml) may also override sections under `llm:`.
+
+enabled: true               # must be false when settings.environment is prod
+
+providers:                  # secrets are referenced by environment-variable name only
+  openai:
+    api_key_env: OPENAI_API_KEY
+  anthropic:
+    api_key_env: ANTHROPIC_API_KEY
+  google:
+    api_key_env: GOOGLE_API_KEY
+  azure_openai:
+    api_key_env: AZURE_OPENAI_KEY
+    endpoint: null          # e.g. https://<resource>.openai.azure.com/
+    api_version: "2024-02-01"
+    deployment: null        # defaults to the profile's model name
+  ollama:
+    base_url: http://localhost:11434
+
+defaults:
+  provider: openai
+  model: gpt-4o-mini
+  temperature: 0
+  max_tokens: 2000
+  timeout_s: 60
+  retries: 2
+  retry_backoff_s: 1.0
+
+agents:
+  interpreter: {}                    # Agent A
+  sql_generator:                     # Agent B (ToT drafts need some diversity)
+    temperature: 0.4
+  sql_judge: {}                      # ToT semantic scoring
+  visualizer: {}                     # Agent C (chart + narrative; Agent D verifier uses no LLM)
+
+embeddings:                          # changing this requires an offline index rebuild
+  provider: openai
+  model: text-embedding-3-small

@@ -1,0 +1,91 @@
+# ReportBox global settings (non-secret).
+# Secrets (API keys, passwords) live only in .env and are referenced by name.
+# Any value can be overridden with an environment variable:
+#   RB__SETTINGS__<KEY>__<SUBKEY>=value   e.g. RB__SETTINGS__ENVIRONMENT=uat
+
+environment: dev            # dev | uat | prod  (prod requires llm.enabled: false)
+active_app: ""               # default application: file name in config/apps/ (without .yaml). Ships blank.
+                            # Choosing one on the studio Setup page (or python -m src.tools.new_app) saves it
+                            # in config/active_app.local (git-ignored), which takes precedence over this value.
+                            # config/apps/ may hold sample applications you can choose.
+
+paths:                      # relative paths are resolved from the project root
+  logs_dir: logs
+  audit_dir: audit
+  vector_store_dir: vector_store
+  reports_dir: reports
+  exports_dir: exports
+  prompts_dir: prompts
+
+logging:
+  level: INFO               # DEBUG | INFO | WARNING | ERROR
+  console: true             # short human-readable lines on stderr
+  per_request_files: true   # logs/requests/<request_id>.jsonl
+  log_prompts: false        # full prompt/response text at DEBUG; honoured only when environment=dev
+  rotate_mb: 10
+  backups: 5
+  modules:                  # per-logger levels
+    httpx: WARNING
+    chromadb: WARNING
+    urllib3: WARNING
+
+tracing:
+  langsmith: false          # needs LANGCHAIN_API_KEY in .env
+  project: ReportBox
+
+intake:
+  max_file_mb: 10
+  max_chars: 100000
+  max_unzipped_mb: 50       # a .docx is a zip; its decompressed content may not exceed this (zip bombs)
+  allowed_extensions: [.docx, .pdf, .txt, .md]
+
+rag:                        # the index is built offline: python -m src.rag.build_index
+  top_k: 3                  # evidence chunks passed on after reranking
+  candidate_k: 10           # vector-search candidates before reranking
+  chunk_tokens: 200
+  chunk_overlap: 50
+  min_score: 0.3            # best evidence below this is flagged as weak
+  max_context_tokens: 3000  # budget for the SQL-generation context
+  full_schema_max_tables: 12 # a catalog with at most this many tables goes into the context whole; larger ones get
+                            # the tables named by the evidence plus tables whose columns match the request's terms
+  keep_versions: 3          # index versions kept for rollback
+  rerank_weights:
+    vector: 0.7
+    lexical: 0.2
+    metadata: 0.1
+
+tot:
+  mapping_beam: 3
+  drafts_per_mapping: 2
+  beam_width: 3
+  max_depth: 6
+  min_score: 0.6
+  max_seconds: 300          # time budget for one SQL search; exceeded -> escalate (RB-LLM-005)
+  weights:
+    semantic: 0.5
+    evidence: 0.3
+    simplicity: 0.2
+
+workflow:
+  max_clarification_rounds: 3
+  max_sql_rejections: 3     # SQL rejected by the reviewer this many times -> escalate
+  max_fix_loops: 2          # report failed verification -> back to the visualizer this many times, then escalate
+  max_report_rejections: 3  # report rejected by the reviewer this many times -> escalate
+
+verifier:                   # Agent D (deterministic, no LLM)
+  numeric_tolerance: 0.005  # 0.5 % relative; rounded numbers in text also match within their displayed precision
+
+visualizer:                 # Agent C
+  sample_rows: 50           # data rows shown to the LLM; computed facts cover the whole dataset
+  max_insights: 5
+  max_charts: 4             # main chart + up to 3 extra views when the data has several dimensions (1 = one chart)
+
+delivery:
+  formats: [pdf, csv, xlsx] # written to exports/<app>/<request_id>/ after the report is approved
+  pdf_table_rows: 50        # rows printed in the PDF table (the CSV/XLSX hold all rows)
+  chart_dpi: 150
+
+mcp:                        # ReportBox MCP database server (the only execution path in DEV/UAT)
+  transport: stdio
+  command: null             # null = [<this python>, -m, src.mcp_server.server]
+  call_timeout_s: 90

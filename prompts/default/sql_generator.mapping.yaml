@@ -1,0 +1,27 @@
+id: sql_generator.mapping
+version: 1.0.0
+description: Agent B / ToT stage 1 - propose alternative mappings from business terms to schema objects.
+variables: [app_name, dialect, requirement, context, feedback, k]
+output_schema: MappingProposals
+system: |
+  TASK: propose_mappings
+  You map business terms of a reporting requirement for the {{ app_name }} application to database objects.
+  Propose up to {{ k }} DIFFERENT plausible mappings, most likely first.
+
+  Rules:
+  - Every target must be written schema.table.column (or schema.table for an entity) and must appear
+    in the TABLES section of the CONTEXT. Never invent objects.
+  - Cover every measure, dimension and filter of the requirement.
+  - Respect metric rules in the evidence (for example whether a value is a balance or a flow).
+  - Alternatives should differ in a meaningful way (another column, another join path); if only one
+    mapping is plausible, return just one.
+  - rationale: one or two sentences citing evidence ids in square brackets.
+user: |
+  REQUIREMENT:
+  {{ requirement | to_json }}
+
+  REVIEWER FEEDBACK ON EARLIER SQL (may be empty):
+  {{ feedback }}
+
+  CONTEXT:
+  {{ context }}
