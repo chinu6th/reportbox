@@ -56,6 +56,7 @@ from ..observability.errors import APPROVAL_HASH
 from ..rag import build_context, render_context
 from ..reporting import ReportPackage, deliver, mask_rows, render_charts
 from .advice import diagnose
+from .confidence import confidence_scores
 from .state import STAGES, WorkflowState, WorkflowStatus
 from .tot import TreeOfThought
 
@@ -261,7 +262,20 @@ class ReportWorkflow:
             update.update(decision="escalate", escalation=result.escalation, selected=None)
         else:
             update.update(decision="approve_sql", selected=result.selected.model_dump(mode="json"))
+            self._log_confidence({**state, **update}, result.selected)
         return update
+
+    def _confidence(self, state: WorkflowState, selected: SQLCandidate) -> dict:
+        return confidence_scores(state, selected, self.config.settings.confidence)
+
+    def _log_confidence(self, state: WorkflowState, selected: SQLCandidate) -> dict:
+        scores = self._confidence(state, selected)
+        summary = ", ".join(f"{s['name']} " + ("-" if s["score"] is None else f"{s['score']:.0%}")
+                            for s in scores.values())
+        log_event(Event.SQL_CONFIDENCE, f"{selected.candidate_id}: {summary}", candidate_id=selected.candidate_id,
+                  confidence={k: {"score": v["score"], "level": v["level"], "basis": v["basis"]}
+                              for k, v in scores.items()})
+        return scores
 
     def _approval_payload(self, state: WorkflowState) -> dict:
         selected = _selected(state)
@@ -283,6 +297,7 @@ class ReportWorkflow:
                              for a in state.get("alternatives", [])],
             "note": state.get("approval_note", ""),
             "requirement": state["requirement"],
+            "confidence": self._confidence(state, selected),
         }
 
     @step("approve_sql")
@@ -306,7 +321,8 @@ class ReportWorkflow:
             validation = state.get("validations", {}).get(selected.candidate_id, {})
             audit_event(Event.APPROVAL_SQL_GRANTED, actor=actor, approval_ref=ref, sql_hash=selected.sql_hash,
                         candidate_id=selected.candidate_id, tables=validation.get("tables", []),
-                        pii_columns=validation.get("pii_columns", []), comment=comment)
+                        pii_columns=validation.get("pii_columns", []), comment=comment,
+                        confidence={k: v["score"] for k, v in self._confidence(state, selected).items()})
             log_event(Event.APPROVAL_SQL_GRANTED, f"SQL approved by {actor}", approval_ref=ref,
                       sql_hash=selected.sql_hash[:12], candidate_id=selected.candidate_id)
             return {"decision": "execute", "approval_ref": ref, "approvals": approvals}
@@ -337,6 +353,7 @@ class ReportWorkflow:
             alternatives = [a for a in state.get("alternatives", []) if a["candidate_id"] != candidate.candidate_id]
             if decision == "choose":
                 alternatives.append(selected.model_dump(mode="json"))
+            self._log_confidence({**state, "validations": validations}, candidate)
             return {"decision": "approve_sql", "approvals": approvals, "selected": candidate.model_dump(mode="json"),
                     "validations": validations, "alternatives": alternatives,
                     "approval_note": "New SQL passed validation. It needs your approval before it runs."}

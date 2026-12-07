@@ -5,7 +5,7 @@ import pandas as pd
 import streamlit as st
 
 from src.config import get_config
-from src.tools.case_report import list_requests, load_case, to_markdown
+from src.tools.case_report import CONFIDENCE_COLUMNS, list_requests, load_case, to_markdown
 
 config = get_config()
 requests = list_requests(config)
@@ -50,6 +50,7 @@ st.dataframe(pd.DataFrame(case.steps, columns=["time", "step", "agent", "outcome
 SECTIONS = {
     "Evidence": (case.evidence, ["step", "source_id", "score", "index_version"]),
     "SQL candidates": (case.candidates, ["candidate_id", "kind", "score", "detail"]),
+    "Confidence": (case.confidence, CONFIDENCE_COLUMNS),
     "Validation": (case.validation, ["time", "event", "sql_hash", "codes", "message"]),
     "Approvals": (case.approvals, ["time", "event", "actor", "decision", "hash", "comment"]),
     "Execution": (case.executions, ["time", "event", "rows", "duration_ms", "approval_ref"]),

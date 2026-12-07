@@ -65,12 +65,23 @@ tot:
     semantic: 0.5
     evidence: 0.3
     simplicity: 0.2
+  simplicity_costs:         # simplicity = 1 / (1 + join*joins + subquery*subqueries + cte*CTEs)
+    join: 0.1
+    subquery: 0.25
+    cte: 0.1
 
 workflow:
   max_clarification_rounds: 3
   max_sql_rejections: 3     # SQL rejected by the reviewer this many times -> escalate
   max_fix_loops: 2          # report failed verification -> back to the visualizer this many times, then escalate
   max_report_rejections: 3  # report rejected by the reviewer this many times -> escalate
+
+confidence:                 # shown with the SQL for review (no LLM): src/workflow/confidence.py
+  high: 0.8                 # at or above: high
+  medium: 0.6               # at or above: medium; below: low
+  open_question_cost: 0.25  # business intent = 1 - this per open question - assumption_cost per assumption
+  assumption_cost: 0.10
+  evidence_weight: 0.5      # metadata match = this * best evidence score + (1 - this) * column coverage
 
 verifier:                   # Agent D (deterministic, no LLM)
   numeric_tolerance: 0.005  # 0.5 % relative; rounded numbers in text also match within their displayed precision

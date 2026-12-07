@@ -1,0 +1,115 @@
+app_id: private_banking
+report_id: report_2023_scorecard_for_relationship_managers
+version: 1.0.0
+title: 2023 Scorecard for Relationship Managers
+description: "For each relationship manager, produce a 2023 scorecard showing: \nregion, RM name, total revenue for the year,\
+  \ revenue margin (total revenue divided by the average month-end AUM over the year, in basis points), \nand the RM's rank\
+  \ within their region by revenue. Only include RMs whose year-end AUM is above 5 million. \nAdd multiple charts of revenue\
+  \ by RM, grouped by region, and a short commentary naming the top performer and any RM with negative net new assets."
+adapter: postgresql
+dialect: postgres
+sql: "SELECT\n  r.region,\n  r.name AS rm_name,\n  SUM(f.revenue) AS total_revenue,\n  SUM(f.revenue) AS revenue_margin\n\
+  FROM public.fact_portfolio AS f\nJOIN public.dim_relationship_manager AS r\n  ON r.rm_id = f.rm_id\nJOIN public.dim_date\
+  \ AS d\n  ON d.date_id = f.date_id\nWHERE\n  f.aum_value > 5000000 AND d.year = 2023\nGROUP BY\n  r.region,\n  r.name\n\
+  ORDER BY\n  total_revenue DESC"
+sql_hash: c5096249d527d3d0010f6583caba972ba2f602b2ccfe6d923c7c2511fb94c34b
+parameters: []
+columns:
+- region
+- rm_name
+- total_revenue
+- revenue_margin
+masked_columns: []
+chart:
+  type: grouped_bar
+  x: rm_name
+  y:
+  - total_revenue
+  - revenue_margin
+  series: region
+  aggregation: sum
+  title: Total Revenue and Revenue Margin by Relationship Manager
+  start: null
+  end: null
+  lat: null
+  lon: null
+  bins: null
+table_columns:
+- region
+- rm_name
+- total_revenue
+- revenue_margin
+extra_charts:
+- type: bar
+  x: region
+  y:
+  - total_revenue
+  series: null
+  aggregation: sum
+  title: Total Revenue by Region
+  start: null
+  end: null
+  lat: null
+  lon: null
+  bins: null
+- type: bar
+  x: region
+  y:
+  - revenue_margin
+  series: null
+  aggregation: sum
+  title: Revenue Margin by Region
+  start: null
+  end: null
+  lat: null
+  lon: null
+  bins: null
+narrative_template: '{{ row_count }} row(s){% if params %} for {{ params_text }}{% endif %}.
+
+  {% if row_count %}
+
+  Sum of total_revenue: {{ stats["total_revenue"].total | num }}.
+
+  Highest rm_name: {{ stats["total_revenue"].argmax }} with {{ stats["total_revenue"].maximum | num }}.
+
+  Lowest rm_name: {{ stats["total_revenue"].argmin }} with {{ stats["total_revenue"].minimum | num }}.
+
+  {% endif %}'
+limit: null
+sort:
+- by: revenue
+  direction: desc
+approvals:
+- kind: sql
+  actor: studio-user
+  decision: approve
+  comment: ''
+  artifact_hash: 0b7041ae2be8d181f5d61125c0a9678147d701823ff4866663d8f2a001144d68
+  timestamp: '2026-12-05T14:53:10.510215Z'
+- kind: report
+  actor: studio-user
+  decision: approve
+  comment: ''
+  artifact_hash: b00592d36d82101a5f784911c8dcdfea2372d81580fe07c8ff411edad7abbf39
+  timestamp: '2026-12-05T14:53:51.660136Z'
+prompt_versions:
+  interpreter.parse: 1.5.0
+  sql_generator.mapping: 1.0.0
+  sql_generator.draft: 1.5.0
+  sql_generator.repair: 1.3.0
+  sql_judge.score: 1.3.0
+  visualizer.spec: 1.3.0
+model_versions:
+  interpreter: openai:gpt-4o-mini
+  sql_generator: openai:gpt-4o-mini
+  sql_judge: openai:gpt-4o-mini
+  visualizer: openai:gpt-4o-mini
+index_version: v20261202T100430
+catalog_hash: cd5eb9a1984107a73a91b8f0e1d0f9379b52e62981f0b55a3c6c6c727866843a
+policy_version: pb-policy-3
+source_request_id: RB-20261205-144633-b04ab1
+approved_sql_hash: 0b7041ae2be8d181f5d61125c0a9678147d701823ff4866663d8f2a001144d68
+report_hash: b00592d36d82101a5f784911c8dcdfea2372d81580fe07c8ff411edad7abbf39
+data_fingerprint: ba386768b6fa3463bd76ec149b490214a59da855555441310233b6a4effc4551
+frozen_by: studio-user
+created_at: '2026-12-05T14:54:03.678362Z'

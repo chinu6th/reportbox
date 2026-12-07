@@ -202,6 +202,23 @@ def render_evidence(state: dict) -> None:
             st.warning(conflict, icon=":material/warning:")
 
 
+LEVEL_BADGES = {"high": ":green-badge[high]", "medium": ":orange-badge[medium]", "low": ":red-badge[low]",
+                "n/a": ":gray-badge[n/a]"}
+
+
+def render_confidence(confidence: dict) -> None:
+    """Business intent, metadata match and SQL validation confidence, each with what it is based on."""
+    if not confidence:
+        return
+    with st.container(horizontal=True):
+        for item in confidence.values():
+            score = item.get("score")
+            with st.container(border=True):
+                st.metric(f"{item['name']} confidence", "-" if score is None else f"{score:.0%}")
+                st.markdown(LEVEL_BADGES.get(item.get("level"), ""))
+                st.caption(item.get("basis", ""))
+
+
 def render_sql_review(status) -> None:
     payload, state = status.payload, status.state
     render_requirement(payload.get("requirement") or state.get("requirement") or {})
@@ -210,6 +227,7 @@ def render_sql_review(status) -> None:
         st.warning(payload["note"], icon=":material/info:")
     st.subheader("Proposed SQL", anchor=False)
     st.code(payload["sql"], language="sql", wrap_lines=True)
+    render_confidence(payload.get("confidence") or {})
     soft = payload.get("soft_scores") or {}
     with st.container(horizontal=True):
         st.metric("Score", f"{payload.get('score') or 0:.2f}", border=True)

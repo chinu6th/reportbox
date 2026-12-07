@@ -23,6 +23,7 @@ from ..config import get_config
 
 REQUEST_ID = re.compile(r"^[A-Za-z0-9_-]{3,80}$")
 STEP_EVENTS = ("step.started", "step.completed", "step.failed")
+CONFIDENCE_COLUMNS = ["time", "candidate_id", "intent", "metadata", "sql", "basis"]
 
 
 @dataclass
@@ -36,6 +37,7 @@ class Case:
     evidence: list[dict] = field(default_factory=list)
     candidates: list[dict] = field(default_factory=list)
     validation: list[dict] = field(default_factory=list)
+    confidence: list[dict] = field(default_factory=list)
     approvals: list[dict] = field(default_factory=list)
     executions: list[dict] = field(default_factory=list)
     verification: list[dict] = field(default_factory=list)
@@ -123,6 +125,14 @@ def _build(case: Case) -> None:
         elif event == "tot.escalated":
             case.candidates.append({"candidate_id": "-", "kind": "escalated", "score": None,
                                     "detail": line.get("message", "")})
+        elif event == "sql.confidence":
+            scores = line.get("confidence") or {}
+            row = {"time": line["ts"][11:23], "candidate_id": line.get("candidate_id")}
+            for key in ("intent", "metadata", "sql"):
+                item = scores.get(key) or {}
+                row[key] = "-" if item.get("score") is None else f"{item['score']:.0%} {item.get('level', '')}"
+            row["basis"] = " | ".join((scores.get(k) or {}).get("basis", "") for k in ("intent", "metadata", "sql"))
+            case.confidence.append(row)
         elif event in ("sql.validated", "sql.rejected"):
             case.validation.append({"time": line["ts"][11:23], "event": event, "sql_hash": line.get("sql_hash"),
                                     "codes": line.get("reason_codes") or [], "message": line.get("message", "")})
@@ -202,6 +212,7 @@ def to_markdown(case: Case) -> str:
         "## Steps\n", _table(case.steps, ["time", "step", "agent", "outcome", "duration_ms", "error_code"]),
         "## Evidence\n", _table(case.evidence, ["step", "source_id", "score", "index_version"]),
         "## Tree-of-Thought candidates\n", _table(case.candidates, ["candidate_id", "kind", "score", "detail"]),
+        "## Confidence\n", _table(case.confidence, CONFIDENCE_COLUMNS),
         "## Validation\n", _table(case.validation, ["time", "event", "sql_hash", "codes", "message"]),
         "## Approvals\n", _table(case.approvals, ["time", "event", "actor", "decision", "hash", "comment"]),
         "## Execution\n", _table(case.executions, ["time", "event", "rows", "duration_ms", "approval_ref"]),

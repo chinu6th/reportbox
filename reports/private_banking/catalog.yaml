@@ -1,5 +1,56 @@
 # Managed by ReportBox (freeze_report / report_catalog). Rollback = change `active`.
 reports:
+  aum_revenue_nna_by_customer_and_relationship_manager:
+    active: 1.0.0
+    versions:
+      1.0.0:
+        frozen_at: '2026-12-05T13:03:58+00:00'
+        frozen_by: studio-user
+        sha256: 6fbb1b3e24052d7caf131fab872bc552ca335fd3df9d55b3541903aacaac6849
+        title: AUM, Revenue, NNA by Customer and Relationship Manager
+  report_2023_scorecard_for_relationship_managers:
+    active: 8.0.0
+    versions:
+      1.0.0:
+        frozen_at: '2026-12-05T14:54:03+00:00'
+        frozen_by: studio-user
+        sha256: 136b9d252549ff3f877db08c99c8f9ce4657ba6ffd4878d86d72220540a0aad0
+        title: 2023 Scorecard for Relationship Managers
+      2.0.0:
+        frozen_at: '2026-12-05T15:22:45+00:00'
+        frozen_by: studio-user
+        sha256: 7aa4039c5c4336e7ff0c3db2e7c4442b2ae1017687181074eaa2620374dedeb6
+        title: 2023 Scorecard for Relationship Managers
+      3.0.0:
+        frozen_at: '2026-12-06T11:53:24+00:00'
+        frozen_by: studio-user
+        sha256: df69c21e44f2fba489fdaa511adc20a9c1cdb8aefea4bc8f5ac15a47a69f7542
+        title: 2023 Scorecard for Relationship Managers
+      4.0.0:
+        frozen_at: '2026-12-06T12:27:55+00:00'
+        frozen_by: studio-user
+        sha256: 529cf4bc8460885b4c2f8649679aff35eab3a727991cfbb56898b39bb4480198
+        title: 2023 Scorecard for Relationship Managers
+      5.0.0:
+        frozen_at: '2026-12-06T19:05:08+00:00'
+        frozen_by: studio-user
+        sha256: 24942036710b7bb742016381a5267305761479385d86b081e2a0a7608e0a8468
+        title: 2023 Scorecard for Relationship Managers
+      6.0.0:
+        frozen_at: '2026-12-07T09:02:56+00:00'
+        frozen_by: studio-user
+        sha256: 275de8276be369790ca33e7bdc5d747acff73eb1077913c5aae1038aad89971e
+        title: 2023 Scorecard for Relationship Managers
+      7.0.0:
+        frozen_at: '2026-12-07T10:03:44+00:00'
+        frozen_by: studio-user
+        sha256: b0a90f3efa7fb2456e6032bacaae5700df992c6ee3bd933f8f320c3d5c4f3f4d
+        title: 2023 Scorecard for Relationship Managers
+      8.0.0:
+        frozen_at: '2026-12-07T10:16:45+00:00'
+        frozen_by: studio-user
+        sha256: fa13ff691e4ece3a94d5878842136574b27c2cfb04c8af190d8988b79f2ac31d
+        title: 2023 Scorecard for Relationship Managers
   top_customers_by_aum:
     active: 1.0.0
     versions:

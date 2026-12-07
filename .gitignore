@@ -232,3 +232,5 @@ data/uploads/
 
 # ReportBox: the application chosen on this installation (Setup page)
 config/active_app.local
+
+node_modules/

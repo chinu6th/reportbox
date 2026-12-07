@@ -57,7 +57,9 @@ def _normalise(sql: str, dialect: str) -> str:
         return " ".join(sql.lower().split())
 
 
-def simplicity(sql: str, dialect: str) -> float:
+def simplicity(sql: str, dialect: str, costs: Any = None) -> float:
+    """1 / (1 + join*joins + subquery*subqueries + cte*CTEs); costs from settings.tot.simplicity_costs."""
+    join, subquery, cte = (costs.join, costs.subquery, costs.cte) if costs is not None else (0.1, 0.25, 0.1)
     try:
         tree = sqlglot.parse_one(sql, read=dialect)
     except Exception:
@@ -65,7 +67,7 @@ def simplicity(sql: str, dialect: str) -> float:
     joins = len(list(tree.find_all(exp.Join)))
     subqueries = len(list(tree.find_all(exp.Subquery)))
     ctes = len(list(tree.find_all(exp.CTE)))
-    return round(1.0 / (1.0 + 0.1 * joins + 0.25 * subqueries + 0.1 * ctes), 4)
+    return round(1.0 / (1.0 + join * joins + subquery * subqueries + cte * ctes), 4)
 
 
 def evidence_coverage(columns: list[str], context: SQLContext) -> float:
@@ -371,7 +373,7 @@ class TreeOfThought:
             parts = {
                 "semantic": semantic.get(candidate["candidate_id"], 0.0 if self.tot.max_depth >= 4 else 0.5),
                 "evidence": evidence_coverage(columns, job["context"]),
-                "simplicity": simplicity(candidate["sql"], job["dialect"]),
+                "simplicity": simplicity(candidate["sql"], job["dialect"], self.tot.simplicity_costs),
             }
             candidate["soft_scores"] = parts
             candidate["total_score"] = round(

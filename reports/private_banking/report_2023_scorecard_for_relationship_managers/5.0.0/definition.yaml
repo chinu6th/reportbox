@@ -1,0 +1,88 @@
+app_id: private_banking
+report_id: report_2023_scorecard_for_relationship_managers
+version: 5.0.0
+title: 2023 Scorecard for Relationship Managers
+description: "For each relationship manager, produce a 2023 scorecard showing: \nregion, \nRM name, \ntotal revenue for the\
+  \ year, \nand the RM's rank within their region by revenue. \nOnly include RMs whose year-end AUM is above 5 million. \n\
+  Add multiple charts of revenue by RM, \ngrouped by region, \nand a short commentary naming the top performer and any RM\
+  \ with negative net new assets."
+adapter: postgresql
+dialect: postgres
+sql: "SELECT\n  r.region,\n  r.name AS rm_name,\n  SUM(f.revenue) AS total_revenue\nFROM public.fact_portfolio AS f\nJOIN\
+  \ public.dim_relationship_manager AS r\n  ON r.rm_id = f.rm_id\nWHERE\n  f.aum_value > 5000000\n  AND f.date_id IN (\n \
+  \   SELECT\n      date_id\n    FROM public.dim_date\n    WHERE\n      year = 2023\n  )\nGROUP BY\n  r.region,\n  r.name\n\
+  ORDER BY\n  total_revenue DESC"
+sql_hash: dd2c44324dd4061645a8c4427dd7acc1735f3504a66bd838dec9d0c473c326a0
+parameters: []
+columns:
+- region
+- rm_name
+- total_revenue
+masked_columns: []
+chart:
+  type: grouped_bar
+  x: rm_name
+  y:
+  - total_revenue
+  series: region
+  aggregation: sum
+  title: Total Revenue by Relationship Manager and Region.
+  start: null
+  end: null
+  lat: null
+  lon: null
+  bins: null
+table_columns:
+- region
+- rm_name
+- total_revenue
+extra_charts: []
+narrative_template: '{{ row_count }} row(s){% if params %} for {{ params_text }}{% endif %}.
+
+  {% if row_count %}
+
+  Sum of total_revenue: {{ stats["total_revenue"].total | num }}.
+
+  Highest rm_name: {{ stats["total_revenue"].argmax }} with {{ stats["total_revenue"].maximum | num }}.
+
+  Lowest rm_name: {{ stats["total_revenue"].argmin }} with {{ stats["total_revenue"].minimum | num }}.
+
+  {% endif %}'
+limit: null
+sort:
+- by: total revenue
+  direction: desc
+approvals:
+- kind: sql
+  actor: studio-user
+  decision: approve
+  comment: ''
+  artifact_hash: 4742e4fe3091fd8a23c6c53bf89fce716fa2825b056386679513c66c54a280dc
+  timestamp: '2026-12-06T19:04:48.974291Z'
+- kind: report
+  actor: studio-user
+  decision: approve
+  comment: ''
+  artifact_hash: aeb728d0c9087893a06742963f0996277a5215c454fdef8ed7161f3825d4325b
+  timestamp: '2026-12-06T19:05:00.058372Z'
+prompt_versions:
+  interpreter.parse: 1.5.0
+  sql_generator.mapping: 1.0.0
+  sql_generator.draft: 1.5.0
+  sql_generator.repair: 1.3.0
+  sql_judge.score: 1.3.0
+  visualizer.spec: 1.3.0
+model_versions:
+  interpreter: openai:gpt-4o-mini
+  sql_generator: openai:gpt-4o-mini
+  sql_judge: openai:gpt-4o-mini
+  visualizer: openai:gpt-4o-mini
+index_version: v20261202T100430
+catalog_hash: cd5eb9a1984107a73a91b8f0e1d0f9379b52e62981f0b55a3c6c6c727866843a
+policy_version: pb-policy-3
+source_request_id: RB-20261206-190133-cb9cfd
+approved_sql_hash: 4742e4fe3091fd8a23c6c53bf89fce716fa2825b056386679513c66c54a280dc
+report_hash: aeb728d0c9087893a06742963f0996277a5215c454fdef8ed7161f3825d4325b
+data_fingerprint: 3168d700b8c9a5cacd83df7bfa02329ee3ea550bfbc5562719e67349288aef90
+frozen_by: studio-user
+created_at: '2026-12-06T19:05:08.684075Z'

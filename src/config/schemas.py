@@ -127,6 +127,13 @@ class TotWeights(_Strict):
         return self
 
 
+class SimplicityCosts(_Strict):
+    """simplicity = 1 / (1 + join * joins + subquery * subqueries + cte * CTEs)"""
+    join: float = Field(0.1, ge=0)
+    subquery: float = Field(0.25, ge=0)
+    cte: float = Field(0.1, ge=0)
+
+
 class TotConfig(_Strict):
     mapping_beam: int = Field(3, ge=1, le=5)
     drafts_per_mapping: int = Field(2, ge=1, le=5)
@@ -135,6 +142,7 @@ class TotConfig(_Strict):
     min_score: float = Field(0.6, ge=0, le=1)
     max_seconds: float = Field(300, gt=0)  # time budget for one SQL search (slow or failing LLM provider)
     weights: TotWeights = Field(default_factory=TotWeights)
+    simplicity_costs: SimplicityCosts = Field(default_factory=SimplicityCosts)
 
 
 class WorkflowConfig(_Strict):
@@ -142,6 +150,22 @@ class WorkflowConfig(_Strict):
     max_sql_rejections: int = Field(3, ge=0)
     max_fix_loops: int = Field(2, ge=0)
     max_report_rejections: int = Field(3, ge=0)
+
+
+class ConfidenceConfig(_Strict):
+    """Business intent, metadata match and SQL validation confidence shown at SQL review."""
+    high: float = Field(0.8, ge=0, le=1)                 # at or above: high
+    medium: float = Field(0.6, ge=0, le=1)               # at or above: medium; below: low
+    open_question_cost: float = Field(0.25, ge=0, le=1)  # business intent lost per question still open
+    assumption_cost: float = Field(0.10, ge=0, le=1)     # business intent lost per assumption the SQL makes
+    evidence_weight: float = Field(0.5, ge=0, le=1)      # metadata match: weight of the best evidence score;
+                                                         # the rest is the SQL's column coverage
+
+    @model_validator(mode="after")
+    def _ordered(self) -> "ConfidenceConfig":
+        if self.medium > self.high:
+            raise ValueError("confidence.medium must not be above confidence.high")
+        return self
 
 
 class VerifierConfig(_Strict):
@@ -176,6 +200,7 @@ class Settings(_Strict):
     rag: RagConfig = Field(default_factory=RagConfig)
     tot: TotConfig = Field(default_factory=TotConfig)
     workflow: WorkflowConfig = Field(default_factory=WorkflowConfig)
+    confidence: ConfidenceConfig = Field(default_factory=ConfidenceConfig)
     verifier: VerifierConfig = Field(default_factory=VerifierConfig)
     visualizer: VisualizerConfig = Field(default_factory=VisualizerConfig)
     delivery: DeliveryConfig = Field(default_factory=DeliveryConfig)

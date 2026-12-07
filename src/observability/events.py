@@ -43,6 +43,7 @@ class Event(str, Enum):
     SQL_CANDIDATES_REJECTED = "sql.candidates_rejected"
     SQL_VALIDATED = "sql.validated"
     SQL_REJECTED = "sql.rejected"
+    SQL_CONFIDENCE = "sql.confidence"
 
     # Human approvals
     APPROVAL_SQL_GRANTED = "approval.sql.granted"

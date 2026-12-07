@@ -1,0 +1,11 @@
+{
+  "name": "reportbox-final-report",
+  "private": true,
+  "description": "Builds docs/ReportBox_Capstone_Final_Report.docx",
+  "scripts": {
+    "build": "node build_final_report.js"
+  },
+  "dependencies": {
+    "docx": "^9.16.2"
+  }
+}
