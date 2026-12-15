@@ -103,6 +103,8 @@ ReportBox ships with **no active application** (`active_app: ""` in `config/sett
 | PROD from the terminal | `python -m src.runtime.prod_runner list`, `python -m src.runtime.prod_runner run <id> --param as_of=2024-06-30` |
 | Case report | `python -m src.tools.case_report --list`, `python -m src.tools.case_report <request_id> --out case.md` |
 
+**Hosted or shared use:** run it in containers with sign-in and roles (viewer, requester, approver, admin): see `docs/deployment.md` (`docker compose up --build -d`). Sign-in is off for local development, where everyone acts as admin under a typed name.
+
 To run as PROD, set these in the shell or the service environment:
 
 ```powershell
@@ -206,6 +208,8 @@ To do the same steps by hand:
 4. **Build the index offline:** `python -m src.rag.build_index --app <app_id>`. A version that fails its smoke queries is not activated. To list versions or roll back, use `--list` and `--activate <version>`.
 5. **Activate:** choose it on the **Setup** page (saved in `config/active_app.local`), or pick it in the studio sidebar (**Application**).
 6. **Check:** `python -m src.tools.show_config --app <app_id>`. Then add a few cases to a benchmark file and run `eval/run_eval.py`.
+
+**To delete an application** created by mistake: on the **Setup** page open **Delete an application**, choose it, check the list of what will be removed, and type its id to confirm. From the terminal: `python -m src.tools.new_app --delete <app_id> --actor <name>` (add `--delete-reports` if it has frozen catalog reports; without it, the deletion is refused). This removes the application profile, its knowledge folder and index, and the database profile created for it (kept if another application uses it). Request logs, the audit trail and delivered exports are kept, and the deletion is recorded in the audit trail. If it was the active application, choose or create another one afterwards.
 
 The running app keeps the index version it loaded until it restarts. The Admin page warns when knowledge files have changed since the build.
 

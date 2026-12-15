@@ -163,3 +163,96 @@ def test_without_an_application_the_studio_shows_only_setup_and_choosing_one_ope
     next(b for b in at.button if b.label == "Use this application").click().run()
     assert not at.exception, at.exception
     assert (config_dir / "active_app.local").read_text(encoding="utf-8").strip() == "private_banking"
+
+
+# --------------------------------------------------------------------------- deleting an application
+def _new_app(tmp_path, app_id="retail_sales"):
+    return create_application(
+        app_id, "Retail Sales", root=tmp_path, activate=False,
+        connection={"host": "db", "database": "sales", "user": "reader", "password_env": "SALES_DB_PASSWORD"})
+
+
+def test_a_wrongly_created_application_can_be_deleted(config_dir, tmp_path, monkeypatch):
+    from src.tools.new_app import delete_application
+
+    monkeypatch.delenv("RB__SETTINGS__ACTIVE_APP")
+    for key in ("REPORTS_DIR", "VECTOR_STORE_DIR"):
+        monkeypatch.setenv(f"RB__SETTINGS__PATHS__{key}", str(tmp_path / key.lower()))
+    databases_before = (config_dir / "databases.yaml").read_text(encoding="utf-8")
+    written = _new_app(tmp_path)
+    save_active_app("retail_sales")
+    (tmp_path / "vector_store_dir" / "retail_sales" / "chroma").mkdir(parents=True)
+
+    result = delete_application("retail_sales", actor="alice", root=tmp_path)
+
+    assert "retail_sales" not in list_apps() and "private_banking" in list_apps()
+    assert not written["overview"].parent.exists() and not (tmp_path / "vector_store_dir" / "retail_sales").exists()
+    assert (config_dir / "databases.yaml").read_text(encoding="utf-8").rstrip() == databases_before.rstrip()
+    assert yaml.safe_load((config_dir / "databases.yaml").read_text(encoding="utf-8"))  # still valid YAML
+    assert result["was_active"] and not result["not_removed"]
+    remaining = list_apps()
+    if len(remaining) == 1:  # the only application left becomes active, so the studio opens normally
+        assert result["now_active"] == remaining[0] and get_config().app.app_id == remaining[0]
+        assert (config_dir / "active_app.local").read_text(encoding="utf-8").strip() == remaining[0]
+    else:  # several left: none is active and the studio opens Setup to choose
+        assert result["now_active"] is None
+        with pytest.raises(ReportBoxError) as error:
+            get_config()
+        assert error.value.code == "RB-CFG-006"
+    audit = (tmp_path / "audit" / "audit.jsonl").read_text(encoding="utf-8")
+    assert '"event": "app.deleted"' in audit and '"actor": "alice"' in audit
+
+
+def test_with_several_applications_left_none_is_chosen_for_the_user(config_dir, tmp_path, monkeypatch):
+    from src.tools.new_app import delete_application
+
+    monkeypatch.delenv("RB__SETTINGS__ACTIVE_APP")
+    _new_app(tmp_path, "retail_sales")
+    _new_app(tmp_path, "store_ops")
+    save_active_app("retail_sales")
+    result = delete_application("retail_sales", root=tmp_path)
+    assert result["was_active"] and result["now_active"] is None
+    with pytest.raises(ReportBoxError) as error:
+        get_config()
+    assert error.value.code == "RB-CFG-006"
+
+
+def test_deleting_keeps_shared_profiles_and_frozen_reports_unless_asked(config_dir, tmp_path, monkeypatch):
+    from src.tools.new_app import application_footprint, delete_application
+
+    monkeypatch.setenv("RB__SETTINGS__PATHS__REPORTS_DIR", str(tmp_path / "reports"))
+    create_application("shared_one", "Shared", root=tmp_path, activate=False, database_profile="pb_postgres")
+    (tmp_path / "reports" / "shared_one" / "monthly_view" / "1.0.0").mkdir(parents=True)
+
+    footprint = application_footprint("shared_one", root=tmp_path)
+    assert footprint["database_profile"] is None and footprint["database_profile_kept"] == "pb_postgres"
+    with pytest.raises(ReportBoxError) as error:
+        delete_application("shared_one", root=tmp_path)
+    assert "frozen report" in error.value.message and "shared_one" in list_apps()  # nothing removed
+
+    delete_application("shared_one", delete_reports=True, root=tmp_path)
+    assert "shared_one" not in list_apps() and not (tmp_path / "reports" / "shared_one").exists()
+    assert "pb_postgres" in yaml.safe_load((config_dir / "databases.yaml").read_text(encoding="utf-8"))
+    with pytest.raises(ReportBoxError):
+        delete_application("shared_one", root=tmp_path)  # unknown application
+
+
+def test_the_setup_page_deletes_an_application_after_typed_confirmation(config_dir, tmp_path, monkeypatch):
+    from streamlit.testing.v1 import AppTest
+
+    monkeypatch.setenv("RB__SETTINGS__PATHS__VECTOR_STORE_DIR", str(tmp_path / "vector_store"))
+    monkeypatch.setenv("RB__SETTINGS__PATHS__REPORTS_DIR", str(tmp_path / "reports"))
+    _new_app(tmp_path)
+    at = AppTest.from_file(str(ROOT / "src" / "ui" / "app.py"), default_timeout=90).run()
+    at.switch_page("app_pages/setup.py").run()
+    assert not at.exception, at.exception
+    at.selectbox(key="setup_delete_app").select("retail_sales").run()
+    assert any("retail_sales_db" in m.value for m in at.markdown)  # what will be removed is listed
+    at.text_input(key="setup_delete_confirm").set_value("wrong")
+    next(b for b in at.button if b.label == "Delete application").click().run()
+    assert "retail_sales" in list_apps()
+    at.text_input(key="setup_delete_confirm").set_value("retail_sales")
+    next(b for b in at.button if b.label == "Delete application").click().run()
+    assert not at.exception, at.exception
+    assert "retail_sales" not in list_apps()
+    assert any("was deleted" in s.value for s in at.success)

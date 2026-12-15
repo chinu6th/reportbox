@@ -4,9 +4,14 @@ from .loader import (
     apply_tracing_env,
     child_process_env,
     config_dir,
+    forget_active_app,
     get_config,
+    is_active_choice,
     list_apps,
     load_config,
+    load_settings,
+    path_setting,
+    resolve_path,
     reset_config,
     save_active_app,
     secret_status,
@@ -25,5 +30,6 @@ from .schemas import (
 __all__ = [
     "ROOT", "AppProfile", "list_apps", "set_active_app", "DatabaseProfile", "LLMConfig", "LLMProfile", "ProviderConfig",
     "ReportBoxConfig", "Settings", "apply_tracing_env", "child_process_env", "config_dir", "get_config",
-    "load_config", "reset_config", "save_active_app", "secret_status",
+    "load_config", "reset_config", "save_active_app", "secret_status", "forget_active_app", "is_active_choice",
+    "path_setting", "load_settings", "resolve_path",
 ]

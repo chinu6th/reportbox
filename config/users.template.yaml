@@ -1,0 +1,14 @@
+# Who may use ReportBox, and with which role (used when settings auth.enabled is true).
+# Copy to config/users.local.yaml (git-ignored) and edit. Roles, lowest to highest:
+#   viewer     run approved catalog reports (PROD app)
+#   requester  ask for new reports in the studio
+#   approver   approve SQL and reports of other people, save reports to the catalog
+#   admin      Admin and Setup pages
+# An exact email wins over its domain. Anyone else gets auth.default_role ("" = no access).
+
+users:
+  admin@example.com: admin
+  approver@example.com: approver
+
+domains:
+  example.com: requester

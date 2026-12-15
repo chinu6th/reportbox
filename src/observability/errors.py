@@ -110,6 +110,11 @@ RAG_SMOKE = register("RB-RAG-004", "Index smoke test failed; version not activat
 RAG_VERSION = register("RB-RAG-005", "Index version not found", "List versions with --list and pick an existing one.")
 RAG_WEAK = register("RB-RAG-006", "Evidence too weak or conflicting to ground the request", "Clarify the request or extend the knowledge base.")
 
+# --- Access ------------------------------------------------------------------
+AUTH_NO_ACCESS = register("RB-AUTH-001", "Signed-in account has no access", "Ask an administrator to add your email or domain to the users file.")
+AUTH_FORBIDDEN = register("RB-AUTH-002", "Your role does not allow this action", "Ask a user with the required role, or an administrator to change your role.")
+AUTH_OWN_REQUEST = register("RB-AUTH-003", "You cannot approve a request you started", "Ask another approver; separation of duties is on (settings auth.separate_duties).")
+
 # --- System ------------------------------------------------------------------
 SYS_UNEXPECTED = register("RB-SYS-001", "Unexpected internal error", "See the exception in the request log; report a defect.")
 

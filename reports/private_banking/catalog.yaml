@@ -8,8 +8,16 @@ reports:
         frozen_by: studio-user
         sha256: 6fbb1b3e24052d7caf131fab872bc552ca335fd3df9d55b3541903aacaac6849
         title: AUM, Revenue, NNA by Customer and Relationship Manager
+  relationship_manager_scorecard_by_region_2023:
+    active: 1.0.0
+    versions:
+      1.0.0:
+        frozen_at: '2026-12-09T08:45:39+00:00'
+        frozen_by: studio-user
+        sha256: f99ec660853a99b3adcdd461521072939fd939182de8e5bdbd927d7413b06267
+        title: "Relationship Manager Scorecard by Region \u2014 2023"
   report_2023_scorecard_for_relationship_managers:
-    active: 8.0.0
+    active: 9.0.0
     versions:
       1.0.0:
         frozen_at: '2026-12-05T14:54:03+00:00'
@@ -50,6 +58,11 @@ reports:
         frozen_at: '2026-12-07T10:16:45+00:00'
         frozen_by: studio-user
         sha256: fa13ff691e4ece3a94d5878842136574b27c2cfb04c8af190d8988b79f2ac31d
+        title: 2023 Scorecard for Relationship Managers
+      9.0.0:
+        frozen_at: '2026-12-07T16:17:42+00:00'
+        frozen_by: studio-user
+        sha256: acd3d95a12f6d0fa91dc9d6f96b6a1ee98d6aae0f6d847b47e6982b450b5dbdf
         title: 2023 Scorecard for Relationship Managers
   top_customers_by_aum:
     active: 1.0.0

@@ -10,10 +10,12 @@ from pydantic import ValidationError
 
 from src.config import get_config
 from src.observability import ReportBoxError
+from src.ui.brand import page_header, workflow_stepper
 from src.ui.support import actor, get_workflow, records, stage_badge, to_report_id, validation_message
 
 config = get_config()
 workflow = get_workflow(config.app.app_id)
+principal = st.session_state.get("principal")
 MIME = {"pdf": "application/pdf", "csv": "text/csv",
         "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
 
@@ -48,8 +50,59 @@ def example_request() -> str:
     return f"e.g. {words['measure_a']}{by} for 2024, top 10, as a bar chart"
 
 
+HOW_IT_WORKS = [
+    (":material/edit_note:", "Describe it", "Type what you need, or upload a requirement document."),
+    (":material/account_tree:", "We write the SQL", "Grounded in your documentation; several drafts checked, the best kept."),
+    (":material/fact_check:", "You approve", "Review the SQL and the report. Nothing runs or ships without you."),
+    (":material/verified:", "Verified delivery", "Every number is checked against the data. PDF, CSV and XLSX."),
+]
+
+
+def render_how_it_works() -> None:
+    columns = st.columns(len(HOW_IT_WORKS))
+    for column, (icon, title, text) in zip(columns, HOW_IT_WORKS):
+        with column.container(border=True, height="stretch"):
+            st.markdown(f"### :blue[{icon}]")
+            st.markdown(f"**{title}**")
+            st.caption(text)
+
+
 def render_new_request() -> None:
-    st.subheader("New report request", anchor=False)
+    page_header("What report do you need?", ":material/auto_awesome:",
+                f"Ask in plain language. ReportBox drafts and checks the query for {config.app.display_name}, "
+                "then waits for your approval.")
+    render_review_queue()
+    with st.container(border=True):
+        render_request_form()
+    st.space("small")
+    render_how_it_works()
+
+
+def open_request(request_id: str) -> None:
+    st.session_state.request_id = request_id
+
+
+def render_review_queue() -> None:
+    """Requests waiting for someone: an approver sees everyone's, a requester their own."""
+    others = principal is None or principal.can("review_others")
+    mine = actor()
+    waiting = [s for s in workflow.open_requests() if others or s.state.get("requested_by") == mine]
+    if not waiting:
+        return
+    with st.container(border=True):
+        st.markdown(f"**:material/inbox: Waiting for review ({len(waiting)})**" if others
+                    else f"**:material/inbox: Your open requests ({len(waiting)})**")
+        for item in waiting[:10]:
+            with st.container(horizontal=True, vertical_alignment="center"):
+                stage_badge(item.stage)
+                title = item.state.get("title") or item.state.get("request_text", "")[:80]
+                st.markdown(f"{title}  \n:gray[{item.request_id} · by {item.state.get('requested_by', '-')}]")
+                st.space("stretch")
+                st.button("Open", icon=":material/open_in_new:", key=f"open_{item.request_id}",
+                          on_click=open_request, args=(item.request_id,))
+
+
+def render_request_form() -> None:
     source = st.segmented_control("Start from", ["Prompt", "BRD document"], default="Prompt", key="source",
                                   required=True)
     if source == "Prompt":
@@ -63,7 +116,7 @@ def render_new_request() -> None:
                 st.warning("Describe the report first.", icon=":material/edit:")
             else:
                 advance("Interpreting the request and generating SQL…", workflow.start, text.strip(),
-                        title=title.strip() or None)
+                        title=title.strip() or None, requested_by=actor())
         return
 
     allowed = [e.lstrip(".") for e in config.settings.intake.allowed_extensions]
@@ -93,7 +146,7 @@ def render_new_request() -> None:
     if go:
         meta = document.model_dump(exclude={"text"})
         advance("Interpreting the document and generating SQL…", workflow.start, text.strip(),
-                title=Path(document.filename).stem, source="document", document=meta)
+                title=Path(document.filename).stem, source="document", document=meta, requested_by=actor())
 
 
 # --------------------------------------------------------------------------- pauses
@@ -249,6 +302,8 @@ def render_sql_review(status) -> None:
             st.code(alt["sql"], language="sql", wrap_lines=True)
 
     st.subheader("Your decision", anchor=False)
+    if not may_decide(status):
+        return
     options = ["Approve", "Choose alternative", "Edit", "Reject", "Cancel"]
     if not payload.get("alternatives"):
         options.remove("Choose alternative")
@@ -278,6 +333,21 @@ def render_sql_review(status) -> None:
             st.warning("Say what is wrong so the next attempt can fix it.", icon=":material/edit:")
         else:
             advance("Working…", workflow.resume, status.request_id, response)
+
+
+def may_decide(status) -> bool:
+    """Approvers decide on other people's requests; otherwise say who must act."""
+    if principal is None or not principal.signed_in:
+        return True
+    if not principal.can("approve"):
+        st.info("An approver reviews this step. You will find the request under Your open requests.",
+                title="Waiting for an approver", icon=":material/hourglass_top:")
+        return False
+    if config.settings.auth.separate_duties and status.state.get("requested_by") == principal.id:
+        st.info("You started this request, so another approver must review it (separation of duties).",
+                title="Waiting for another approver", icon=":material/group:")
+        return False
+    return True
 
 
 def render_charts(paths: list[str], report: dict) -> None:
@@ -325,6 +395,8 @@ def render_report_review(status) -> None:
         st.code(payload["sql"], language="sql", wrap_lines=True)
 
     st.subheader("Your decision", anchor=False)
+    if not may_decide(status):
+        return
     decision = st.segmented_control("Decision", ["Approve", "Revise the report", "The data is wrong", "Cancel"],
                                     default="Approve", key=f"report_decision_{payload['report_hash'][:8]}",
                                     required=True, label_visibility="collapsed")
@@ -358,7 +430,8 @@ def render_delivered(status) -> None:
                 st.download_button(f"Download {item['format'].upper()}", data=path.read_bytes(), file_name=path.name,
                                    mime=MIME.get(item["format"]), icon=":material/download:", key=f"dl_{item['format']}")
     render_charts(chart_paths(state), state["report"])
-    render_save_to_catalog(status)
+    if principal is None or principal.can("save_to_catalog"):
+        render_save_to_catalog(status)
 
 
 def render_save_to_catalog(status) -> None:
@@ -431,9 +504,12 @@ if status is None or (not status.waiting and status.stage in ("unknown", "runnin
     render_new_request()
 else:
     with st.container(horizontal=True, vertical_alignment="center"):
-        st.markdown(f"Request `{status.request_id}`")
-        stage_badge(status.stage)
+        workflow_stepper(status.stage)
+        st.space("stretch")
         st.button("New request", icon=":material/add:", on_click=new_request, key="new_request_top")
+    with st.container(horizontal=True, vertical_alignment="center", gap="small"):
+        st.caption(f"Request `{status.request_id}`")
+        stage_badge(status.stage)
     if status.stage == "awaiting_clarification":
         render_clarification(status)
     elif status.stage == "escalated":

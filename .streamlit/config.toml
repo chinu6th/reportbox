@@ -1,0 +1,84 @@
+# ReportBox brand theme for the studio (src/ui/app.py) and the PROD catalog app (src/ui/prod_app.py).
+# Streamlit reads this file when `streamlit run` is started from the project root.
+# Users can switch light/dark in the app's settings menu; both modes are defined below.
+
+[client]
+toolbarMode = "minimal"
+
+[theme]
+font = "'Inter':https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+headingFont = "'Inter':https://fonts.googleapis.com/css2?family=Inter:wght@600;700&display=swap"
+codeFont = "'JetBrains Mono':https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap"
+codeFontSize = "0.85rem"
+baseFontSize = 15
+headingFontSizes = ["34px", "26px", "21px", "17px", "15px", "13px"]
+headingFontWeights = [700, 650, 600, 600, 600, 600]
+metricValueFontSize = "1.75rem"
+metricValueFontWeight = 650
+baseRadius = "10px"
+buttonRadius = "8px"
+showSidebarBorder = true
+linkUnderline = false
+paddingTop = "1.5rem"
+
+[theme.light]
+primaryColor = "#1D4ED8"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F3F6FB"
+textColor = "#0F172A"
+linkColor = "#1D4ED8"
+borderColor = "#DCE3EE"
+codeBackgroundColor = "#F3F6FB"
+codeTextColor = "#1E293B"
+grayColor = "#64748B"
+blueColor = "#1D4ED8"
+greenColor = "#15803D"
+redColor = "#DC2626"
+orangeColor = "#EA580C"
+yellowColor = "#CA8A04"
+violetColor = "#7C3AED"
+chartCategoricalColors = ["#1D4ED8", "#0D9488", "#F59E0B", "#7C3AED", "#E11D48", "#0EA5E9", "#64748B"]
+dataframeBorderColor = "#DCE3EE"
+dataframeHeaderBackgroundColor = "#EEF2F9"
+dataframeHeaderTextColor = "#0F172A"
+
+[theme.light.sidebar]
+backgroundColor = "#F3F6FB"
+secondaryBackgroundColor = "#FFFFFF"
+codeBackgroundColor = "#E6ECF6"
+textColor = "#0F172A"
+borderColor = "#DCE3EE"
+primaryColor = "#1D4ED8"
+linkColor = "#1D4ED8"
+codeTextColor = "#1E293B"
+
+[theme.dark]
+primaryColor = "#2563EB"
+backgroundColor = "#0B1220"
+secondaryBackgroundColor = "#131C2E"
+textColor = "#E5EAF3"
+linkColor = "#93B4FF"
+borderColor = "#24304A"
+codeBackgroundColor = "#131C2E"
+codeTextColor = "#E5EAF3"
+grayColor = "#94A3B8"
+blueColor = "#60A5FA"
+greenColor = "#4ADE80"
+redColor = "#F87171"
+orangeColor = "#FB923C"
+yellowColor = "#FACC15"
+violetColor = "#A78BFA"
+chartCategoricalColors = ["#60A5FA", "#2DD4BF", "#FBBF24", "#A78BFA", "#FB7185", "#38BDF8", "#94A3B8"]
+dataframeBorderColor = "#24304A"
+dataframeHeaderBackgroundColor = "#131C2E"
+dataframeHeaderTextColor = "#E5EAF3"
+
+[theme.dark.sidebar]
+backgroundColor = "#080E1A"
+secondaryBackgroundColor = "#131C2E"
+codeBackgroundColor = "#131C2E"
+textColor = "#E5EAF3"
+borderColor = "#24304A"
+primaryColor = "#2563EB"
+linkColor = "#93B4FF"
+codeTextColor = "#E5EAF3"

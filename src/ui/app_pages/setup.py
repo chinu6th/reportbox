@@ -13,9 +13,9 @@ import yaml
 from src.config import ROOT, config_dir, list_apps, save_active_app
 from src.observability import ReportBoxError
 from src.rag.retriever import reset_retriever
-from src.tools.new_app import (TERM_KINDS, create_application, database_profiles, draft_dictionary,
-                               run_index_builder, suggest_app_id)
-from src.ui.support import switch_application
+from src.tools.new_app import (TERM_KINDS, application_footprint, create_application, database_profiles,
+                               delete_application, draft_dictionary, run_index_builder, suggest_app_id)
+from src.ui.support import actor, get_workflow, switch_application
 
 TERM_COLUMNS = ["term", "kind", "maps_to", "synonyms", "definition"]
 
@@ -139,12 +139,105 @@ def render_next_steps(app_id: str) -> None:
                "index again. Reports use only these words and the database.")
 
 
+def release_application() -> None:
+    """Close what this server holds open for the application (database session, index files) before deleting."""
+    from src.db import set_gateway
+    from src.db.mcp_client import reset_mcp_client
+
+    set_gateway(None)
+    reset_mcp_client()
+    reset_retriever()
+    get_workflow.clear()
+
+
+def relative(path) -> str:
+    try:
+        return f"{path.relative_to(ROOT).as_posix()}/" if path.is_dir() else path.relative_to(ROOT).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def render_delete() -> None:
+    apps = list_apps()
+    if not apps:
+        return
+    with st.expander("Delete an application", icon=":material/delete:"):
+        st.caption("For an application created by mistake. Request logs, the audit trail and delivered files are "
+                   "kept. The deletion is recorded in the audit trail.")
+        target = st.selectbox("Application to delete", apps, format_func=app_label, index=None,
+                              placeholder="Choose an application", key="setup_delete_app")
+        if target is None:
+            return
+        try:
+            footprint = application_footprint(target)
+        except ReportBoxError as error:
+            st.error(error.message, title=error.code, icon=":material/error:")
+            return
+        removed = [relative(footprint["profile_file"])]
+        removed += [relative(footprint[k]) for k in ("knowledge_dir", "index_dir") if footprint[k]]
+        if footprint["database_profile"]:
+            removed.append(f"database profile {footprint['database_profile']} in config/databases.yaml")
+        st.markdown("**Will be removed**")
+        st.markdown("\n".join(f"- `{item}`" for item in removed))
+        if footprint["database_profile_kept"]:
+            st.caption(f"Kept: database profile `{footprint['database_profile_kept']}` "
+                       "(another application uses it, or it was not created for this one).")
+        if footprint["active"]:
+            st.warning("This is the active application. If one other application remains it becomes active; "
+                       "otherwise choose or create one afterwards.",
+                       icon=":material/warning:")
+        with st.form("setup_delete_form", border=False):
+            delete_reports = False
+            if footprint["report_ids"]:
+                st.warning(f"It has {len(footprint['report_ids'])} frozen catalog report(s): "
+                           f"{', '.join(footprint['report_ids'])}. PROD users can no longer run them once deleted.",
+                           icon=":material/inventory_2:")
+                delete_reports = st.checkbox("Also delete its frozen reports", key="setup_delete_reports")
+            typed = st.text_input(f"Type {target} to confirm", key="setup_delete_confirm")
+            go = st.form_submit_button("Delete application", icon=":material/delete_forever:")
+        if go:
+            if typed.strip() != target:
+                st.warning(f"Type {target} exactly to confirm.", icon=":material/edit:")
+                return
+            if footprint["report_ids"] and not delete_reports:
+                st.warning("Tick 'Also delete its frozen reports' to delete an application that has reports.",
+                           icon=":material/inventory_2:")
+                return
+            release_application()
+            try:
+                result = delete_application(target, delete_reports=delete_reports, actor=actor())
+            except ReportBoxError as error:
+                st.error(error.message, title=error.code, icon=":material/error:")
+                return
+            st.session_state.request_id = None
+            st.session_state.pop("setup_created", None) if st.session_state.get("setup_created") == target else None
+            st.session_state.setup_deleted = {"app_id": target, **result}
+            st.rerun()
+
+
+def render_deleted(result: dict) -> None:
+    if result["not_removed"]:
+        st.warning("Deleted, but some folders are still in use and were not removed. Restart the studio and "
+                   "delete them by hand: " + ", ".join(result["not_removed"]), icon=":material/warning:")
+    else:
+        st.success(f"Application {result['app_id']} was deleted."
+                   + (f" {app_label(result['now_active'])} is now the active application." if result.get("now_active")
+                      else ""), icon=":material/delete:")
+
+
+if (principal := st.session_state.get("principal")) is not None:
+    from src.ui.access import require_page
+
+    require_page(principal, "administer", "this page")
 st.subheader("Set up your application", anchor=False)
 st.caption("ReportBox has no built-in business domain. Choose an application, or create one: its name, database, "
            "business terms and data policy come from you.")
+if st.session_state.get("setup_deleted"):
+    render_deleted(st.session_state.pop("setup_deleted"))
 if st.session_state.get("setup_created"):
     render_next_steps(st.session_state.setup_created)
     st.divider()
 render_choose()
 st.divider()
 render_create()
+render_delete()

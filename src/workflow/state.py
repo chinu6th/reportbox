@@ -14,6 +14,7 @@ class WorkflowState(TypedDict, total=False):
     app_id: str
     title: str
     request_text: str
+    requested_by: str
     source: str
     document: dict | None
     run_meta: dict

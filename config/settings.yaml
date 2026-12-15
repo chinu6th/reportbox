@@ -70,6 +70,12 @@ tot:
     subquery: 0.25
     cte: 0.1
 
+auth:                       # sign-in and roles (src/auth.py). Off: everyone acts as admin under a typed name
+  enabled: false            # true in any shared or hosted deployment; provider in .streamlit/secrets.toml [auth]
+  users_file: config/users.local.yaml   # email/domain -> role; git-ignored (template: config/users.template.yaml)
+  default_role: ""          # role for signed-in users not listed ("" = no access)
+  separate_duties: true     # nobody approves a request they started
+
 workflow:
   max_clarification_rounds: 3
   max_sql_rejections: 3     # SQL rejected by the reviewer this many times -> escalate

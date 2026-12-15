@@ -22,13 +22,17 @@ from src.contracts import ParameterSpec  # noqa: E402
 from src.observability import ReportBoxError, setup_logging  # noqa: E402
 from src.reporting.narrative import render_title  # noqa: E402
 from src.runtime.prod_runner import ProdRunner  # noqa: E402
+from src.config import load_settings  # noqa: E402
+from src.ui.access import current_principal, render_account  # noqa: E402
+from src.ui.brand import ASSETS, brand_logo  # noqa: E402
 
 MIME = {"pdf": "application/pdf", "csv": "text/csv",
         "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
 ICONS = {"pdf": ":material/picture_as_pdf:", "csv": ":material/table_view:", "xlsx": ":material/grid_on:"}
 
-st.set_page_config(page_title="ReportBox reports", page_icon=":material/summarize:", layout="wide")
-st.logo(Path(__file__).parent / "assets" / "reportbox_logo.png", size="large")
+st.set_page_config(page_title="ReportBox reports", page_icon=str(ASSETS / "mark.svg"), layout="wide")
+brand_logo()
+principal = current_principal(load_settings())   # any role may run approved reports
 
 
 @st.cache_resource
@@ -59,8 +63,8 @@ def parameter_input(spec: ParameterSpec):
     return st.text_input(label, value=str(spec.default or ""), key=key)
 
 
-st.title("ReportBox reports", anchor=False)
-st.caption("Approved, frozen reports. They run as approved: no AI is used here.")
+st.title("ReportBox reports", anchor=False, icon=":material/library_books:")
+st.caption("Approved, frozen reports. Pick one, set its values and run it. They run exactly as approved: no AI is used here.")
 
 try:
     runner = get_runner()
@@ -74,11 +78,23 @@ if not catalog:
             icon=":material/inventory_2:")
     st.stop()
 
+with st.sidebar:
+    render_account(principal)
+    st.metric("Reports in the catalog", len(catalog))
+    with st.container(horizontal=True, gap="small"):
+        st.badge("PROD", icon=":material/deployed_code:", color="primary")
+        st.badge("No AI", icon=":material/block:", color="violet")
+        st.badge("Read-only", icon=":material/lock:", color="green")
+    st.space("large")
+    st.caption(":material/verified_user: Each report was approved by a person and is checked "
+               "(SHA-256) before every run.")
+
 labels = {entry["report_id"]: f"{entry['title']} ({entry['report_id']})" for entry in catalog}
-report_id = st.selectbox("Report", list(labels), format_func=labels.get, key="report_id")
-entry = next(e for e in catalog if e["report_id"] == report_id)
-version = st.segmented_control("Version", entry["versions"], default=entry["active"], key=f"version_{report_id}") \
-    if len(entry["versions"]) > 1 else entry["active"]
+with st.container(horizontal=True, vertical_alignment="bottom"):
+    report_id = st.selectbox("Report", list(labels), format_func=labels.get, key="report_id")
+    entry = next(e for e in catalog if e["report_id"] == report_id)
+    version = st.segmented_control("Version", entry["versions"], default=entry["active"], key=f"version_{report_id}") \
+        if len(entry["versions"]) > 1 else entry["active"]
 
 try:
     definition = runner.load(report_id, version or entry["active"])
@@ -96,7 +112,7 @@ with st.container(border=True):
     st.caption(f"Approved: {approvers or '-'} · frozen by {definition.frozen_by or '-'} · "
                f"SQL {definition.sql_hash[:12]}")
 
-with st.form("parameters", border=False):
+with st.form("parameters", border=True):
     values = {spec.name: parameter_input(spec) for spec in definition.parameters}
     if not definition.parameters:
         st.caption("This report has no parameters.")
@@ -106,7 +122,7 @@ if submitted:
     params = {name: (value.isoformat() if isinstance(value, dt.date) else value) for name, value in values.items()}
     try:
         with st.spinner("Running the frozen report…"):
-            run = runner.run(report_id, params, version=definition.version, actor="prod-ui")
+            run = runner.run(report_id, params, version=definition.version, actor=principal.id if principal.signed_in else "prod-ui")
     except ReportBoxError as error:
         st.session_state.pop("last_run", None)
         st.error(error.message, title=f"Run refused ({error.code})", icon=":material/block:")
@@ -120,6 +136,12 @@ if submitted:
 
 last = st.session_state.get("last_run")
 if last and last["report_id"] == report_id:
+    checks = pd.DataFrame([{"check": c["name"], "passed": c["passed"], "detail": c["detail"]} for c in last["checks"]])
+    passed = int(checks["passed"].sum()) if len(checks) else 0
+    with st.container(horizontal=True):
+        st.metric("Rows", f"{len(last['rows']):,}", border=True)
+        st.metric("Version", f"v{last['version']}", border=True)
+        st.metric("Checks passed", f"{passed} of {len(checks)}", border=True)
     st.success(last["narrative"], title=f"Run {last['request_id']}", icon=":material/check_circle:")
     with st.container(horizontal=True):
         for item in last["files"]:
@@ -131,6 +153,5 @@ if last and last["report_id"] == report_id:
         st.image(chart, alt=f"Chart {index + 1} of {len(charts)} of this run", width="stretch")
     frame = pd.DataFrame(last["rows"], columns=last["columns"])
     st.dataframe(frame, hide_index=True, alt="Result rows of this run")
-    checks = pd.DataFrame([{"check": c["name"], "passed": c["passed"], "detail": c["detail"]} for c in last["checks"]])
-    with st.expander(f"Invariants: {int(checks['passed'].sum())} of {len(checks)} passed", icon=":material/verified:"):
+    with st.expander(f"Invariants: {passed} of {len(checks)} passed", icon=":material/verified:"):
         st.dataframe(checks, hide_index=True, alt="Invariant checks for this run")

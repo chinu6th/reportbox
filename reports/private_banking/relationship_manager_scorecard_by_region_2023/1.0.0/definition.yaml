@@ -1,0 +1,166 @@
+app_id: private_banking
+report_id: relationship_manager_scorecard_by_region_2023
+version: 1.0.0
+title: Relationship Manager Scorecard by Region — 2023
+description: 'BRD 001:
+
+
+  Report title: Relationship Manager Scorecard by Region — 2023
+
+
+  The report should show the following.
+
+
+  For each relationship manager, produce a 2023 scorecard showing:
+
+
+  region,
+
+
+  RM name,
+
+
+  number of distinct customers at the year-end snapshot,
+
+
+  AUM at the first month-end of the year,
+
+
+  AUM at the last month-end of the year,
+
+
+  AUM growth % between those two dates'
+adapter: postgresql
+dialect: postgres
+sql: "WITH aum_data AS (\n  SELECT\n    r.region,\n    f.rm_id,\n    d.full_date,\n    SUM(f.aum_value) AS month_end_aum\n\
+  \  FROM public.fact_portfolio AS f\n  JOIN public.dim_relationship_manager AS r\n    ON r.rm_id = f.rm_id\n  JOIN public.dim_date\
+  \ AS d\n    ON d.date_id = f.date_id\n  WHERE\n    d.year = 2023\n  GROUP BY\n    r.region,\n    f.rm_id,\n    d.full_date\n\
+  ), first_last_aum AS (\n  SELECT\n    region,\n    rm_id,\n    MAX(\n      CASE\n        WHEN full_date = (\n          SELECT\n\
+  \            MIN(full_date)\n          FROM public.dim_date\n          WHERE\n            year = 2023\n        )\n     \
+  \   THEN month_end_aum\n      END\n    ) AS aum_first_month_end,\n    MAX(\n      CASE\n        WHEN full_date = (\n   \
+  \       SELECT\n            MAX(full_date)\n          FROM public.dim_date\n          WHERE\n            year = 2023\n \
+  \       )\n        THEN month_end_aum\n      END\n    ) AS aum_last_month_end\n  FROM aum_data\n  GROUP BY\n    region,\n\
+  \    rm_id\n)\nSELECT\n  r.region,\n  r.name AS rm_name,\n  fl.aum_first_month_end,\n  fl.aum_last_month_end,\n  COUNT(DISTINCT\
+  \ c.customer_id) AS number_of_distinct_customers,\n  (\n    fl.aum_last_month_end - fl.aum_first_month_end\n  ) / NULLIF(fl.aum_first_month_end,\
+  \ 0) * 100 AS aum_growth_percentage\nFROM first_last_aum AS fl\nJOIN public.dim_relationship_manager AS r\n  ON r.rm_id\
+  \ = fl.rm_id\nJOIN public.fact_portfolio AS f\n  ON f.rm_id = r.rm_id\nJOIN public.dim_customer AS c\n  ON c.customer_id\
+  \ = f.customer_id\nWHERE\n  f.date_id IN (\n    SELECT\n      date_id\n    FROM public.dim_date\n    WHERE\n      year =\
+  \ 2023\n  )\nGROUP BY\n  r.region,\n  r.name,\n  fl.aum_first_month_end,\n  fl.aum_last_month_end"
+sql_hash: af4d1b6499451e03b1a77116bcadb6afc6f4a9d3ceeb25b61e486f05e337f51c
+parameters: []
+columns:
+- region
+- rm_name
+- aum_first_month_end
+- aum_last_month_end
+- number_of_distinct_customers
+- aum_growth_percentage
+masked_columns: []
+chart:
+  type: grouped_bar
+  x: rm_name
+  y:
+  - aum_first_month_end
+  - aum_last_month_end
+  - number_of_distinct_customers
+  - aum_growth_percentage
+  series: region
+  aggregation: none
+  title: Performance Metrics by Relationship Manager and Region for 2023.
+  start: null
+  end: null
+  lat: null
+  lon: null
+  bins: null
+table_columns:
+- region
+- rm_name
+- aum_first_month_end
+- aum_last_month_end
+- number_of_distinct_customers
+- aum_growth_percentage
+extra_charts:
+- type: stacked_bar
+  x: region
+  y:
+  - aum_first_month_end
+  - aum_last_month_end
+  series: null
+  aggregation: sum
+  title: Total AUM by Region at Month-End for 2023.
+  start: null
+  end: null
+  lat: null
+  lon: null
+  bins: null
+- type: bar
+  x: region
+  y:
+  - number_of_distinct_customers
+  series: null
+  aggregation: sum
+  title: Total Distinct Customers by Region for 2023.
+  start: null
+  end: null
+  lat: null
+  lon: null
+  bins: null
+- type: line
+  x: rm_name
+  y:
+  - aum_growth_percentage
+  series: region
+  aggregation: none
+  title: AUM Growth Percentage by Relationship Manager and Region for 2023.
+  start: null
+  end: null
+  lat: null
+  lon: null
+  bins: null
+narrative_template: '{{ row_count }} row(s){% if params %} for {{ params_text }}{% endif %}.
+
+  {% if row_count %}
+
+  Sum of aum_first_month_end: {{ stats["aum_first_month_end"].total | num }}.
+
+  Highest rm_name: {{ stats["aum_first_month_end"].argmax }} with {{ stats["aum_first_month_end"].maximum | num }}.
+
+  Lowest rm_name: {{ stats["aum_first_month_end"].argmin }} with {{ stats["aum_first_month_end"].minimum | num }}.
+
+  {% endif %}'
+limit: null
+sort: []
+approvals:
+- kind: sql
+  actor: studio-user
+  decision: approve
+  comment: ''
+  artifact_hash: cf1f6db258270f20fd88ff737a56cdc248df9da176dd6c2fd89422d9256f0a04
+  timestamp: '2026-12-09T08:43:22.480661Z'
+- kind: report
+  actor: studio-user
+  decision: approve
+  comment: ''
+  artifact_hash: 42ac8fd7ef5068c3d7032954a44806cde5742994b7221d42719e46999cac2775
+  timestamp: '2026-12-09T08:45:14.389491Z'
+prompt_versions:
+  interpreter.parse: 1.5.0
+  sql_generator.mapping: 1.0.0
+  sql_generator.draft: 1.5.0
+  sql_generator.repair: 1.3.0
+  sql_judge.score: 1.3.0
+  visualizer.spec: 1.3.0
+model_versions:
+  interpreter: openai:gpt-4o-mini
+  sql_generator: openai:gpt-4o-mini
+  sql_judge: openai:gpt-4o-mini
+  visualizer: openai:gpt-4o-mini
+index_version: v20261202T100430
+catalog_hash: cd5eb9a1984107a73a91b8f0e1d0f9379b52e62981f0b55a3c6c6c727866843a
+policy_version: pb-policy-3
+source_request_id: RB-20261209-083820-9f0eb7
+approved_sql_hash: cf1f6db258270f20fd88ff737a56cdc248df9da176dd6c2fd89422d9256f0a04
+report_hash: 42ac8fd7ef5068c3d7032954a44806cde5742994b7221d42719e46999cac2775
+data_fingerprint: abc54b2fe7fb322b9eedab93b5c1d2852033aaca8e402d7003ebed7251429070
+frozen_by: studio-user
+created_at: '2026-12-09T08:45:38.925538Z'

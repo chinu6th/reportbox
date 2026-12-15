@@ -38,6 +38,7 @@ from ..agents import interpret, verify, visualize
 from ..agents.sql_generator import SQLGeneratorAgent, clean_sql
 from ..agents.interpreter import search_document
 from ..audit import audit_event
+from ..auth import check_not_own_request
 from ..config import get_config
 from ..config.vocabulary import domain_vocabulary
 from ..contracts import (
@@ -592,17 +593,19 @@ class ReportWorkflow:
         )
 
     def start(self, request_text: str, *, title: str | None = None, source: str = "prompt",
-              document: dict | None = None, request_id: str | None = None) -> WorkflowStatus:
+              document: dict | None = None, request_id: str | None = None,
+              requested_by: str | None = None) -> WorkflowStatus:
         request_id = request_id or new_request_id()
+        requested_by = (requested_by or "").strip() or "requester"
         with request_context(request_id, self.config.app.app_id):
             meta = self._run_meta(request_id)
             log_event(Event.REQUEST_RECEIVED, (title or request_text)[:120], source=source,
                       chars=len(request_text), **meta.model_dump(exclude={"request_id", "app_id"}))
-            audit_event(Event.REQUEST_RECEIVED, source=source, title=title, chars=len(request_text),
+            audit_event(Event.REQUEST_RECEIVED, actor=requested_by, source=source, title=title, chars=len(request_text),
                         document_sha256=(document or {}).get("sha256"), run_meta=meta.model_dump())
             initial: WorkflowState = {
                 "request_id": request_id, "app_id": self.config.app.app_id, "title": title or "",
-                "request_text": request_text, "source": source, "document": document,
+                "request_text": request_text, "requested_by": requested_by, "source": source, "document": document,
                 "run_meta": meta.model_dump(mode="json"), "clarifications": {}, "clarification_rounds": 0,
                 "rejection_rounds": 0, "report_rejections": 0, "fix_rounds": 0, "approvals": [], "status": "running",
             }
@@ -611,10 +614,45 @@ class ReportWorkflow:
 
     def resume(self, request_id: str, response: Any) -> WorkflowStatus:
         with request_context(request_id, self.config.app.app_id):
-            if not self.status(request_id).waiting:
+            status = self.status(request_id)
+            if not status.waiting:
                 raise ValueError(f"Request {request_id} is not waiting for input")
+            self._check_separation_of_duties(status, response)
             self.graph.invoke(Command(resume=response), self._cfg(request_id))
         return self.status(request_id)
+
+    def _check_separation_of_duties(self, status: WorkflowStatus, response: Any) -> None:
+        """With sign-in on, the person who started a request may not approve its SQL or its report."""
+        auth = self.config.settings.auth
+        if not (auth.enabled and auth.separate_duties and isinstance(response, dict)):
+            return
+        decision = response.get("decision")
+        approving = ((status.stage == "awaiting_sql_approval" and decision in ("approve", "choose"))
+                     or (status.stage == "awaiting_report_approval" and decision == "approve"))
+        if not approving:
+            return
+        actor = str(response.get("actor") or "")
+        try:
+            check_not_own_request(actor, status.state.get("requested_by"))
+        except ReportBoxError as error:
+            audit_event(Event.AUTH_DENIED, actor=actor, outcome="fail", error_code=error.code, stage=status.stage)
+            log_event(Event.AUTH_DENIED, error.message, outcome="fail", error_code=error.code)
+            raise
+
+    def open_requests(self) -> list[WorkflowStatus]:
+        """Requests waiting for someone (clarification, approval, escalation), newest first.
+        Lets an approver open a request that another person started in another session."""
+        seen: set[str] = set()
+        waiting: list[WorkflowStatus] = []
+        for item in self.graph.checkpointer.list(None):
+            request_id = item.config["configurable"]["thread_id"]
+            if request_id in seen:
+                continue
+            seen.add(request_id)
+            status = self.status(request_id)
+            if status.waiting:
+                waiting.append(status)
+        return sorted(waiting, key=lambda s: s.request_id, reverse=True)
 
     def status(self, request_id: str) -> WorkflowStatus:
         snapshot = self.graph.get_state(self._cfg(request_id))

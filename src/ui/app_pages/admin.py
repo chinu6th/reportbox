@@ -6,9 +6,16 @@ import streamlit as st
 
 from src.config import get_config, secret_status
 from src.observability import ReportBoxError
+from src.ui.brand import page_header
 from src.ui.support import get_workflow
 
 config = get_config()
+if (principal := st.session_state.get("principal")) is not None:
+    from src.ui.access import require_page
+
+    require_page(principal, "administer", "this page")
+page_header("Admin", ":material/admin_panel_settings:",
+            "Configuration, knowledge index, database, prompts and the report catalog, as the running studio sees them.")
 st.caption("Read-only. Change settings in config/, prompts in prompts/, the index with "
            "python -m src.rag.build_index, and the catalog with the freeze and report_catalog tools.")
 

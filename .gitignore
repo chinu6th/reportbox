@@ -219,6 +219,7 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+.streamlit/secrets.prod.toml
 
 # ReportBox: generated / local-only artifacts
 vector_store/
@@ -232,5 +233,9 @@ data/uploads/
 
 # ReportBox: the application chosen on this installation (Setup page)
 config/active_app.local
+config/users.local.yaml
 
 node_modules/
+
+# Local Docker test settings (sign-in off, database on this computer)
+docker-compose.override.yml

@@ -65,6 +65,14 @@ Returned by the deterministic validator (`src/safety/sql_validator.py`). The val
 | RB-APPROVAL-002 | The SQL text no longer matches the hash that was approved | Review and approve the changed SQL again |
 | RB-APPROVAL-003 | Delivery requested for a report that was not approved, or whose content (spec, data or SQL) changed after approval | Review and approve the current report |
 
+## Access (sign-in and roles)
+
+| Code | Meaning | What to do |
+|---|---|---|
+| RB-AUTH-001 | The signed-in account is not in the users file and no default role is set | An administrator adds the email or its domain to `config/users.local.yaml` |
+| RB-AUTH-002 | The user's role does not allow the action (for example a requester approving SQL) | Ask a user with the required role, or an administrator to change the role |
+| RB-AUTH-003 | The approver started the request; separation of duties is on | Another approver reviews it, or set `auth.separate_duties: false` |
+
 ## Verification and delivery
 
 | Code | Meaning | What to do |

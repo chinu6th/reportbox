@@ -1,0 +1,63 @@
+# One customer's ReportBox: the authoring studio and the PROD reports app, sharing that customer's
+# configuration, knowledge, catalog and state through mounted folders.
+#
+#   cp .env.template .env                      # secrets: LLM key, database passwords
+#   cp .streamlit/secrets.toml.template .streamlit/secrets.toml       # sign-in for the studio (:8501)
+#   cp .streamlit/secrets.toml .streamlit/secrets.prod.toml           # then set its redirect_uri to :8502
+#   cp config/users.template.yaml config/users.local.yaml          # who may sign in, and their roles
+#   docker compose up --build -d
+#
+# Studio: http://localhost:8501   Reports (PROD): http://localhost:8502
+# The customer's database is outside these containers: point the profile in config/databases.yaml at it,
+# or override its host, e.g. RB__DATABASES__PB_POSTGRES__HOST=host.docker.internal for a database on this machine.
+# Until request state moves to PostgreSQL, run ONE studio container per customer (open requests live in memory).
+
+x-common: &common
+  env_file: .env
+  restart: unless-stopped
+  extra_hosts:
+    - "host.docker.internal:host-gateway"     # reach a database on the Docker host (Linux needs this line)
+
+services:
+  studio:
+    <<: *common
+    build: { context: ., target: studio }
+    image: reportbox-studio:latest
+    ports: ["8501:8501"]
+    environment:
+      RB__SETTINGS__ENVIRONMENT: ${RB_ENVIRONMENT:-uat}
+      RB__SETTINGS__ACTIVE_APP: ${RB_ACTIVE_APP:-}
+      RB__SETTINGS__AUTH__ENABLED: ${RB_AUTH_ENABLED:-true}
+    volumes:
+      - ./config:/app/config
+      - ./knowledge:/app/knowledge
+      - ./reports:/app/reports
+      - ./prompts:/app/prompts:ro
+      - ./.streamlit/secrets.toml:/app/.streamlit/secrets.toml:ro
+      - state-logs:/app/logs
+      - state-audit:/app/audit
+      - state-exports:/app/exports
+      - state-index:/app/vector_store
+
+  prod:
+    <<: *common
+    build: { context: ., target: prod }
+    image: reportbox-prod:latest
+    ports: ["8502:8501"]
+    environment:
+      RB__SETTINGS__ACTIVE_APP: ${RB_ACTIVE_APP:-}
+      RB__SETTINGS__AUTH__ENABLED: ${RB_AUTH_ENABLED:-true}
+      OPENAI_API_KEY: ""                       # PROD never calls an LLM
+    volumes:
+      - ./config:/app/config:ro
+      - ./reports:/app/reports:ro              # the frozen catalog: read-only in PROD
+      - ./.streamlit/secrets.prod.toml:/app/.streamlit/secrets.toml:ro   # same as secrets.toml, redirect_uri on :8502
+      - state-logs:/app/logs
+      - state-audit:/app/audit
+      - state-exports:/app/exports
+
+volumes:
+  state-logs:
+  state-audit:
+  state-exports:
+  state-index:

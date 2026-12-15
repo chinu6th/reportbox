@@ -50,6 +50,10 @@ def switch_application(app_id: str) -> None:
 
 
 def actor() -> str:
+    """Who is acting: the signed-in email, or the typed name when sign-in is off."""
+    principal = st.session_state.get("principal")
+    if principal is not None:
+        return principal.id
     return (st.session_state.get("reviewer") or "").strip() or "studio-user"
 
 

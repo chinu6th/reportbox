@@ -21,7 +21,7 @@ from dotenv import load_dotenv
 from pydantic import ValidationError
 
 from ..observability.errors import CFG_APP_NOT_FOUND, CFG_APP_NOT_SET, ConfigError
-from .schemas import ReportBoxConfig
+from .schemas import ReportBoxConfig, Settings
 
 ROOT = Path(__file__).resolve().parents[2]
 ENV_PREFIX = "RB__"
@@ -129,6 +129,23 @@ def load_config(app: str | None = None) -> ReportBoxConfig:
         raise ConfigError(_format_validation(error, app_id), app_id=app_id) from None
 
 
+def load_settings() -> Settings:
+    """settings.yaml with its environment overrides, without loading an application: for what must work before
+    any application is set up (sign-in on the Setup page)."""
+    load_dotenv(ROOT / ".env", override=False)
+    raw = _deep_merge(_read_yaml(config_dir() / "settings.yaml"), env_overrides().get("settings", {}))
+    try:
+        return Settings(**raw)
+    except ValidationError as error:
+        raise ConfigError(_format_validation(error, "-")) from None
+
+
+def resolve_path(value: Path | str) -> Path:
+    """A configured path, relative ones resolved from the project root."""
+    path = Path(value)
+    return path if path.is_absolute() else ROOT / path
+
+
 @lru_cache(maxsize=8)
 def get_config(app: str | None = None) -> ReportBoxConfig:
     """Cached effective configuration. Call ``reset_config()`` after changing files or env."""
@@ -161,6 +178,32 @@ def _local_choice() -> Path:
 def saved_active_app() -> str:
     path = _local_choice()
     return path.read_text(encoding="utf-8").strip() if path.is_file() else ""
+
+
+def is_active_choice(app_id: str) -> bool:
+    """True when ``app_id`` is this installation's saved choice or is forced by RB__SETTINGS__ACTIVE_APP."""
+    return saved_active_app() == app_id or os.environ.get("RB__SETTINGS__ACTIVE_APP") == app_id
+
+
+def forget_active_app(app_id: str) -> None:
+    """After ``app_id`` is deleted: no application is active (the studio then opens Setup)."""
+    if saved_active_app() == app_id:
+        _local_choice().write_text("", encoding="utf-8")
+    if os.environ.get("RB__SETTINGS__ACTIVE_APP") == app_id:
+        os.environ.pop("RB__SETTINGS__ACTIVE_APP")
+    reset_config()
+
+
+def path_setting(key: str, default: str) -> Path:
+    """A folder from settings.yaml -> paths (with its RB__SETTINGS__PATHS__<KEY> override), resolved from the
+    project root, read without loading an application, so a broken application can still be removed."""
+    try:
+        settings = yaml.safe_load((config_dir() / "settings.yaml").read_text(encoding="utf-8")) or {}
+        value = (settings.get("paths") or {}).get(key) or default
+    except (OSError, yaml.YAMLError):
+        value = default
+    path = Path(os.environ.get(f"RB__SETTINGS__PATHS__{key.upper()}", value))
+    return path if path.is_absolute() else ROOT / path
 
 
 def save_active_app(app_id: str) -> ReportBoxConfig:

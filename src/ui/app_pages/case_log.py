@@ -6,8 +6,15 @@ import streamlit as st
 
 from src.config import get_config
 from src.tools.case_report import CONFIDENCE_COLUMNS, list_requests, load_case, to_markdown
+from src.ui.brand import page_header
 
 config = get_config()
+if (principal := st.session_state.get("principal")) is not None:
+    from src.ui.access import require_page
+
+    require_page(principal, "view_case_log", "the case log")
+page_header("Case log", ":material/timeline:",
+            "The full story of any request: steps, versions, evidence, SQL candidates, approvals and checks.")
 requests = list_requests(config)
 if not requests:
     st.info("No requests have been logged yet.", title="Nothing to show", icon=":material/timeline:")

@@ -184,6 +184,16 @@ class DeliveryConfig(_Strict):
     chart_dpi: int = Field(150, ge=50, le=600)
 
 
+class AuthConfig(_Strict):
+    """Sign-in and roles. Off by default (local development): everyone acts as admin under a typed name.
+    On: users sign in with OIDC (Streamlit st.login, provider set in .streamlit/secrets.toml [auth]) and get a
+    role from users_file. See src/auth.py for what each role may do."""
+    enabled: bool = False
+    users_file: str = "config/users.local.yaml"   # email -> role and domain -> role; git-ignored
+    default_role: Literal["", "viewer", "requester", "approver", "admin"] = ""   # for signed-in users not listed
+    separate_duties: bool = True   # nobody approves a request they started (enforced in the workflow)
+
+
 class McpConfig(_Strict):
     transport: Literal["stdio"] = "stdio"
     command: list[str] | None = None   # default: [<python>, -m, src.mcp_server.server]
@@ -205,6 +215,7 @@ class Settings(_Strict):
     visualizer: VisualizerConfig = Field(default_factory=VisualizerConfig)
     delivery: DeliveryConfig = Field(default_factory=DeliveryConfig)
     mcp: McpConfig = Field(default_factory=McpConfig)
+    auth: AuthConfig = Field(default_factory=AuthConfig)
 
 
 # --------------------------------------------------------------------------- llm.yaml

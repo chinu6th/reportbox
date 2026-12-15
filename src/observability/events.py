@@ -9,6 +9,8 @@ from enum import Enum
 class Event(str, Enum):
     # Lifecycle
     CONFIG_LOADED = "config.loaded"
+    APP_DELETED = "app.deleted"
+    AUTH_DENIED = "auth.denied"
     PROMPTS_LOADED = "prompts.loaded"
     REQUEST_RECEIVED = "request.received"
     REQUEST_CLOSED = "request.closed"
