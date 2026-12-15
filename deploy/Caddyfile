@@ -1,0 +1,12 @@
+# HTTPS in front of ReportBox. Caddy gets and renews the certificates itself (Let's Encrypt), as long as
+# both names point at this VM and ports 80 and 443 are open. WebSockets (needed by Streamlit) pass through.
+
+{$STUDIO_DOMAIN} {
+	encode gzip
+	reverse_proxy studio:8501
+}
+
+{$REPORTS_DOMAIN} {
+	encode gzip
+	reverse_proxy prod:8501
+}

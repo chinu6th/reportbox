@@ -1,0 +1,49 @@
+# ReportBox on one cloud VM: adds HTTPS (Caddy) in front of the two apps and, optionally, a PostgreSQL
+# container. Use it on top of docker-compose.yml. Put these lines in the VM's .env so a plain
+# `docker compose ...` picks everything up:
+#
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.cloud.yml
+#   COMPOSE_PROFILES=db            # leave out when the database is a managed service
+#   STUDIO_DOMAIN=studio.example.com
+#   REPORTS_DOMAIN=reports.example.com
+#
+# Only Caddy is reachable from the internet (ports 80 and 443). The apps and the database have no
+# published ports. Full guide: docs/deployment.md, section 3.
+
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      STUDIO_DOMAIN: ${STUDIO_DOMAIN:?set STUDIO_DOMAIN in .env}
+      REPORTS_DOMAIN: ${REPORTS_DOMAIN:?set REPORTS_DOMAIN in .env}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data                       # HTTPS certificates
+      - caddy-config:/config
+    depends_on: [studio, prod]
+
+  studio:
+    ports: !reset []                           # reachable only through Caddy
+
+  prod:
+    ports: !reset []
+
+  db:                                          # optional: only with COMPOSE_PROFILES=db
+    image: postgres:18
+    profiles: [db]
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+    volumes:
+      - db-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      retries: 5
+
+volumes:
+  caddy-data:
+  caddy-config:
+  db-data:

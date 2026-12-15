@@ -239,3 +239,6 @@ node_modules/
 
 # Local Docker test settings (sign-in off, database on this computer)
 docker-compose.override.yml
+
+# Database backups on a hosted VM
+backups/

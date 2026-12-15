@@ -1,2 +1,6 @@
 # Frozen report definitions are SHA-256 checked byte for byte: never convert their line endings.
 reports/** -text
+
+# Shell scripts run on Linux: always LF
+*.sh text eol=lf
+deploy/Caddyfile text eol=lf
